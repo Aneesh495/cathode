@@ -29,7 +29,6 @@ struct GifWriter {
     i32 w, h;
     i32 delay_cs;       /* inter-frame delay, centiseconds */
     u8 palette[256*3];
-    int ok;
 };
 
 static inline int quant_channel(f32 v, int levels){
@@ -157,7 +156,7 @@ GifWriter *gif_begin(const char *path, i32 w, i32 h, i32 delay_cs, int loop){
     if (!g) return NULL;
     g->f=fopen(path,"wb");
     if (!g->f){ free(g); return NULL; }
-    g->w=w; g->h=h; g->ok=1;
+    g->w=w; g->h=h;
     g->delay_cs = delay_cs>0 ? delay_cs : 4;
     build_palette(g->palette);
 
@@ -183,7 +182,7 @@ GifWriter *gif_begin(const char *path, i32 w, i32 h, i32 delay_cs, int loop){
 }
 
 int gif_add_frame(GifWriter *g, const Framebuffer *fb){
-    if (!g || !g->ok) return 1;
+    if (!g || ferror(g->f)) return 1;
     i32 w=g->w, h=g->h;
     u8 *idx=(u8*)malloc((size_t)w*h);
     if (!idx) return 1;
@@ -213,16 +212,14 @@ int gif_add_frame(GifWriter *g, const Framebuffer *fb){
     lzw_compress(g->f, idx, w*h, 8);
 
     free(idx);
-    return 0;
+    return ferror(g->f) != 0;
 }
 
 int gif_end(GifWriter *g){
     if (!g) return 1;
-    int rc=0;
-    if (g->ok){
-        put_u8(g->f,0x3B);   /* trailer */
-    }
-    if (g->f) fclose(g->f);
+    put_u8(g->f,0x3B);   /* trailer */
+    int rc = ferror(g->f) != 0;
+    if (fclose(g->f) != 0) rc = 1;
     free(g);
     return rc;
 }
