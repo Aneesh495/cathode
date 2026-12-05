@@ -1,11 +1,40 @@
 /* test_gif.c  -  build a small animated GIF and validate it with Python (PIL if
  * present, else a structural parse). Exercises the from-scratch LZW encoder. */
+#define _POSIX_C_SOURCE 200809L
 #include "cathode/image.h"
 #include "cathode/framebuffer.h"
 #include "cathode/vec.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+/* The file opens, but nothing can be written. Use a child so the file size
+ * limit and SIGXFSZ handler do not affect the other tests or the GIF decoder. */
+static int test_write_failure(const Framebuffer *fb) {
+    char path[] = "/tmp/cathode-gif-full-XXXXXX";
+    int fd = mkstemp(path);
+    if (fd < 0) return 1;
+    close(fd);
+    pid_t pid = fork();
+    if (pid == 0) {
+        const struct rlimit limit = {0, 0};
+        if (signal(SIGXFSZ, SIG_IGN) == SIG_ERR ||
+            setrlimit(RLIMIT_FSIZE, &limit) != 0) _exit(1);
+        GifWriter *g = gif_begin(path, fb->w, fb->h, 6, 1);
+        if (!g) _exit(1);
+        (void)gif_add_frame(g, fb);
+        _exit(gif_end(g) == 0);
+    }
+    int status;
+    int failed = pid < 0 || waitpid(pid, &status, 0) != pid ||
+                 !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+    unlink(path);
+    return failed;
+}
 
 int main(void){
     int W=64,H=48,NF=8;
@@ -20,7 +49,12 @@ int main(void){
         }
         if (gif_add_frame(g,fb)!=0){ printf("FAIL add_frame %d\n",f); return 1; }
     }
-    gif_end(g);
+    if (gif_end(g) != 0) { printf("FAIL gif_end\n"); return 1; }
+    if (test_write_failure(fb) != 0) {
+        fb_destroy(fb);
+        printf("FAIL GIF writer did not report a write failure\n");
+        return 1;
+    }
     fb_destroy(fb);
     printf("wrote /tmp/_cathode_test.gif (%d frames, %dx%d)\n", NF, W, H);
 

@@ -73,28 +73,36 @@ static int render_scene_to_gif(i32 idx, i32 frames, i32 w, i32 h,
     Scene *sc = scene_create(idx);
     if (!sc) { fprintf(stderr, "scene %d not available\n", idx); return 1; }
     if (sc->init) sc->init(sc, w, h);
+    GifWriter *g = gif_begin(out_gif, w, h, delay_cs, 1);
+    if (!g) {
+        fprintf(stderr, "cannot open %s\n", out_gif);
+        if (sc->destroy) sc->destroy(sc);
+        return 1;
+    }
     CrtConfig cfg = preset ? crt_config_preset(preset)
                   : (sc->preferred_crt ? sc->preferred_crt(sc) : crt_config_default());
     CrtState *crt = crt_create(w, h, &cfg);
     Framebuffer *scene_fb = fb_create(w, h);
     Framebuffer *disp_fb  = fb_create(w, h);
-    GifWriter *g = gif_begin(out_gif, w, h, delay_cs, 1);
-    if (!g) { fprintf(stderr, "cannot open %s\n", out_gif); return 1; }
     const f32 dt = 1.0f / 30.0f;
     f32 t = 0.0f;
+    int rc = 0;
     for (i32 f = 0; f < frames; ++f) {
         if (sc->update) sc->update(sc, dt, t);
         if (sc->render) sc->render(sc, scene_fb);
         crt_process(crt, scene_fb, disp_fb);
-        gif_add_frame(g, disp_fb);
+        if (gif_add_frame(g, disp_fb) != 0) { rc = 1; break; }
         t += dt;
     }
-    gif_end(g);
-    printf("scene '%-10s' %d frames %dx%d -> %s (animated GIF)\n",
-           scene_name_at(idx), frames, w, h, out_gif);
+    if (gif_end(g) != 0) rc = 1;
+    if (rc)
+        fprintf(stderr, "cannot write %s\n", out_gif);
+    else
+        printf("scene '%-10s' %d frames %dx%d -> %s (animated GIF)\n",
+               scene_name_at(idx), frames, w, h, out_gif);
     if (sc->destroy) sc->destroy(sc);
     crt_destroy(crt); fb_destroy(scene_fb); fb_destroy(disp_fb);
-    return 0;
+    return rc;
 }
 
 /* Render a self-running "demo reel": cycle through every scene, holding each
@@ -110,7 +118,8 @@ static int render_reel(const char *out_gif, i32 hold, i32 xf, i32 w, i32 h) {
     Framebuffer *sb=fb_create(w,h), *db=fb_create(w,h);
     Framebuffer *blend=fb_create(w,h);
     const f32 dt = 1.0f/30.0f;
-    for (i32 i=0;i<n;++i){
+    int rc = 0;
+    for (i32 i=0;i<n && !rc;++i){
         Scene *A=scene_create(i);            if(!A) continue;
         if(A->init) A->init(A,w,h);
         CrtConfig ca=A->preferred_crt?A->preferred_crt(A):crt_config_default();
@@ -119,11 +128,13 @@ static int render_reel(const char *out_gif, i32 hold, i32 xf, i32 w, i32 h) {
         /* hold phase */
         for (i32 f=0; f<hold; ++f){
             if(A->update)A->update(A,dt,tA); if(A->render)A->render(A,sa);
-            crt_process(crtA,sa,da); gif_add_frame(g,da); tA+=dt;
+            crt_process(crtA,sa,da);
+            if (gif_add_frame(g, da) != 0) { rc = 1; break; }
+            tA+=dt;
         }
         /* crossfade into the next scene */
         i32 j=(i+1)%n;
-        Scene *B=scene_create(j);
+        Scene *B=rc ? NULL : scene_create(j);
         if (B){
             if(B->init)B->init(B,w,h);
             CrtConfig cb=B->preferred_crt?B->preferred_crt(B):crt_config_default();
@@ -134,19 +145,22 @@ static int render_reel(const char *out_gif, i32 hold, i32 xf, i32 w, i32 h) {
                 if(A->update)A->update(A,dt,tA); if(A->render)A->render(A,sa); crt_process(crtA,sa,da); tA+=dt;
                 if(B->update)B->update(B,dt,tB); if(B->render)B->render(B,sb); crt_process(crtB,sb,db); tB+=dt;
                 for (i32 p=0;p<w*h*3;++p) blend->px[p]=da->px[p]*(1.0f-a)+db->px[p]*a;
-                gif_add_frame(g,blend);
+                if (gif_add_frame(g, blend) != 0) { rc = 1; break; }
             }
             crt_destroy(crtB);
             if(B->destroy)B->destroy(B);
         }
         crt_destroy(crtA);
         if(A->destroy)A->destroy(A);
-        printf("reel: %s -> %s\n", scene_name_at(i), scene_name_at(j));
+        if (!rc) printf("reel: %s -> %s\n", scene_name_at(i), scene_name_at(j));
     }
-    gif_end(g);
+    if (gif_end(g) != 0) rc = 1;
     fb_destroy(sa);fb_destroy(da);fb_destroy(sb);fb_destroy(db);fb_destroy(blend);
-    printf("demo reel: %d scenes -> %s\n", n, out_gif);
-    return 0;
+    if (rc)
+        fprintf(stderr, "cannot write %s\n", out_gif);
+    else
+        printf("demo reel: %d scenes -> %s\n", n, out_gif);
+    return rc;
 }
 
 /* Render the C++ synth's generative sequencer to a real WAV file, streamed
