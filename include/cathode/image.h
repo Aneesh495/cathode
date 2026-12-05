@@ -21,9 +21,10 @@ int image_write_png(const Framebuffer *fb, const char *path);
 void image_tonemap_srgb(const Framebuffer *fb, u8 *rgb8);
 
 /* ---- animated GIF89a encoder (from-scratch LZW, no libgif) ----
- * Open a writer, push frames (each tonemapped + median-cut quantized to a
- * 256-color palette), then finish. delay_cs = inter-frame delay in centiseconds
- * (e.g. 4 ≈ 25 fps). Returns NULL / non-zero on failure. */
+ * Open a writer, push frames (tonemapped and quantized to a fixed palette),
+ * then call gif_end to close the writer and check for buffered write errors.
+ * delay_cs is the inter-frame delay in centiseconds (e.g. 4 ≈ 25 fps).
+ * Returns NULL / non-zero on failure. */
 typedef struct GifWriter GifWriter;
 GifWriter *gif_begin(const char *path, i32 w, i32 h, i32 delay_cs, int loop);
 int        gif_add_frame(GifWriter *g, const Framebuffer *fb);
