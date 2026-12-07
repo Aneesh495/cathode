@@ -25,6 +25,7 @@
  * signed 16-bit.
  * ========================================================================== */
 #include "cathode/wav.h"
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -103,9 +104,21 @@ static int write_samples(FILE *f, const f32 *samples, size_t count) {
     return 0;
 }
 
+/* Classic RIFF has 32-bit chunk lengths and 16-bit block alignment.
+ * Validate before opening output or reading samples to avoid wrapped headers. */
+static int valid_format(u32 channels, u32 sample_rate) {
+    return channels > 0 && sample_rate > 0 && channels <= UINT16_MAX / 2u
+        && sample_rate <= UINT32_MAX / (channels * 2u);
+}
+
+static u32 max_frames(u32 channels) {
+    return (UINT32_MAX - 36u) / (channels * 2u);
+}
+
 int wav_write_pcm16(const char *path, const f32 *samples,
                     u32 nframes, u32 channels, u32 sample_rate) {
-    if (!path || !samples || channels == 0 || sample_rate == 0) return 1;
+    if (!path || !samples || !valid_format(channels, sample_rate)
+        || nframes > max_frames(channels)) return 1;
     FILE *f = fopen(path, "wb");
     if (!f) return 1;
     const size_t count = (size_t)nframes * channels;
@@ -126,7 +139,7 @@ struct WavWriter {
 };
 
 WavWriter *wav_begin(const char *path, u32 channels, u32 sample_rate) {
-    if (!path || channels == 0 || sample_rate == 0) return NULL;
+    if (!path || !valid_format(channels, sample_rate)) return NULL;
     FILE *f = fopen(path, "wb");
     if (!f) return NULL;
     WavWriter *w = (WavWriter *)calloc(1, sizeof(WavWriter));
@@ -140,6 +153,7 @@ WavWriter *wav_begin(const char *path, u32 channels, u32 sample_rate) {
 
 int wav_write_frames(WavWriter *w, const f32 *frames, u32 nframes) {
     if (!w || !w->f || (!frames && nframes)) return 1;
+    if (nframes > max_frames(w->channels) - w->frames_written) return 1;
     if (nframes == 0) return 0;
     size_t count = (size_t)nframes * w->channels;
     if (write_samples(w->f, frames, count) != 0) return 1;
