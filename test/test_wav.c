@@ -148,6 +148,12 @@ int main(void) {
     check("zero channels -> error", wav_write_pcm16(P1, (f32*)"", 1, 0, 8000) != 0);
     check("wav_begin bad args -> NULL", wav_begin(P2, 0, 8000) == NULL);
     check("wav_end(NULL) -> error", wav_end(NULL) != 0);
+    const f32 one[] = {0.25f, -0.25f};
+    check("unrepresentable byte rate is rejected",
+          wav_write_pcm16(P1, one, 1, 2, 0xffffffffu) != 0);
+    WavWriter *invalid = wav_begin(P2, 32768, 48000);
+    check("unrepresentable alignment is rejected", invalid == NULL);
+    if (invalid) wav_end(invalid);
 
     printf("\n%d checks, %d failures\n", checks, failures);
     if (!failures) printf("ALL PASS\n");
