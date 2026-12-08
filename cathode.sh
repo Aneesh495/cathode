@@ -18,6 +18,7 @@
 # ==========================================================================
 set -euo pipefail
 
+caller_dir="$PWD"
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 BIN=build/bin/cathode
@@ -73,6 +74,14 @@ list_scenes() {
   "$BIN" --help | sed -n '/^scenes/,$p'
 }
 
+# Explicit relative capture outputs belong to the caller, not this checkout.
+capture_path() {
+  case "$1" in
+    /*) printf '%s' "$1" ;;
+    *) printf '%s/%s' "$caller_dir" "$1" ;;
+  esac
+}
+
 main() {
   local arg="${1:-}"
   case "$arg" in
@@ -89,18 +98,21 @@ main() {
     --shot)
       build_if_needed "$CAP"
       local scene="${2:-plasma}" out="${3:-/tmp/cathode_${2:-plasma}.png}"
+      out="$(capture_path "$out")"
       "$CAP" "$scene" 90 "$out" 320 240
       info "wrote $out"
       ;;
     --song)
       build_if_needed "$CAP"
       local out="${2:-/tmp/cathode_song.wav}"
+      out="$(capture_path "$out")"
       "$CAP" --song "$out" 2 44100 0.35
       info "wrote $out  -  play it with: afplay $out"
       ;;
     --gif)
       build_if_needed "$CAP"
       local scene="${2:-plasma}" out="${3:-/tmp/cathode_${2:-plasma}.gif}"
+      out="$(capture_path "$out")"
       "$CAP" --gif "$scene" 120 "$out" 240 180
       info "wrote $out"
       ;;
