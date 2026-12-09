@@ -189,12 +189,13 @@ test_nbody_OBJ := src/physics/nbody.c src/core/framebuffer.c src/core/noise.c
 test_fluid_OBJ := src/physics/fluid.c src/core/framebuffer.c
 test_tui_OBJ   := src/tui/tui.c src/core/framebuffer.c
 
-# Tests compile all their sources in a single clang invocation (link at once).
-# That is incompatible with -MMD -MP (clang refuses -o with multiple outputs),
-# so strip DEPFLAGS here — tests are rebuilt wholesale anyway.
+# Tests compile and link multiple sources in one invocation, so clang cannot
+# emit one -MMD file for them. Track shared headers as prerequisites and keep
+# them out of the compiler's source arguments.
+TEST_HEADERS := $(wildcard include/cathode/*.h src/app/*.h)
 define TEST_template
-$(BIN)/$(1): test/$(1).c $$($(1)_OBJ) | dirs
-	$$(CC) $$(filter-out $$(DEPFLAGS),$$(CFLAGS)) $$($(1)_CFLAGS) $$^ -o $$@ $$(LDFLAGS)
+$(BIN)/$(1): test/$(1).c $$($(1)_OBJ) $$(TEST_HEADERS) | dirs
+	$$(CC) $$(filter-out $$(DEPFLAGS),$$(CFLAGS)) $$($(1)_CFLAGS) $$(filter-out %.h,$$^) -o $$@ $$(LDFLAGS)
 endef
 # Escape-time fractals are chaotic: the NEON kernel and its C reference must use
 # bit-identical (non-fused, non-fast) float rounding, or boundary points'
