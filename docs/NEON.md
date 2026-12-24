@@ -72,3 +72,16 @@ kernels. Composite I/Q DSP throughput and NRMSE gates are in `docs/BENCHMARKS.md
    agreement across many sizes including 1,2,3 and non-multiples of 4.
 5. Build with `clang -Iinclude test.c kernel.s ref.c -o t -lm` and iterate until
    it passes. Only then wire it into the Makefile and callers.
+
+### Large-world coordinate staging
+
+For scenes with a large shared world origin and small local motion, use the
+portable `rebase_points_f64` adapter before calling the scalar or NEON
+projector. Supply double-precision world XYZ and an origin in the same frame.
+The adapter subtracts the origin in double precision, then converts the
+local offsets to float; pass a projection/view matrix expressed in that same
+local frame rather than applying the world-origin translation again. This is
+not a way to restore bits already lost in float32 world coordinates.
+The portable regression compares 387 projected points at three origins
+against exact dyadic local coordinates, including an origin of 2^24 where
+absolute float32 storage loses all 128 nonzero tested x displacements.

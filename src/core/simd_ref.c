@@ -67,3 +67,14 @@ void project_points_ref(float *out_xyz, unsigned char *vis,
         }
     }
 }
+
+/* Preserve local displacement before float narrowing; no world-space
+ * translation is applied by this staging step after the cast. */
+void rebase_points_f64(float *out_xyz, const double *world_xyz,
+                       unsigned long n, const double origin_xyz[3]) {
+    for (unsigned long i = 0; i < n; ++i) {
+        for (unsigned k = 0; k < 3; ++k) {
+            out_xyz[3*i+k] = (float)(world_xyz[3*i+k] - origin_xyz[k]);
+        }
+    }
+}

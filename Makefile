@@ -160,7 +160,7 @@ test-all: test rust-test cpp-test golden integration
 TESTS := test_simd test_dsp test_noise test_image test_raster test_sdf \
          test_crt test_nbody test_fluid test_tui test_postfx \
          test_fastmath test_raykernel test_fractalkernel test_gif test_properties \
-         test_blur test_sph test_project test_render_props test_gravkernel \
+         test_blur test_sph test_project test_project_rebased test_render_props test_gravkernel \
          test_text test_wav test_tracker test_rigidbody
 
 test_simd_OBJ    := src/asm/simd_neon.s src/core/simd_ref.c
@@ -174,6 +174,7 @@ test_properties_OBJ := src/asm/simd_neon.s src/core/simd_ref.c src/core/dsp_ref.
 test_blur_OBJ    := src/asm/blur_neon.s src/core/blur_ref.c
 test_sph_OBJ     := src/physics/sph.c src/core/framebuffer.c
 test_project_OBJ := src/asm/project_neon.s src/core/simd_ref.c
+test_project_rebased_OBJ := src/core/simd_ref.c
 test_render_props_OBJ := src/render/raster.c src/render/mesh.c src/render/sdf.c src/render/crt.c src/core/framebuffer.c src/core/noise.c src/core/dsp_ref.c src/asm/simd_neon.s src/core/simd_ref.c src/asm/dsp_neon.s
 test_gravkernel_OBJ := src/asm/gravkernel_neon.s src/core/gravkernel_ref.c
 test_text_OBJ   := src/render/text.c src/core/framebuffer.c

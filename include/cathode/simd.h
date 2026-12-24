@@ -1,7 +1,7 @@
 /* ==========================================================================
  * cathode/simd.h  -  ABI contract for hand-written AArch64 NEON assembly.
  *
- * Every function declared here is implemented TWICE:
+ * The NEON kernels declared here are implemented TWICE:
  *   1. in src/asm (hand-written NEON, the fast path)
  *   2. in src/core/simd_ref.c (portable C reference, for validation)
  *
@@ -54,6 +54,15 @@ void  project_points_neon(float *out_xyz, unsigned char *vis,
 void  project_points_ref (float *out_xyz, unsigned char *vis,
                           const float *pts_xyz, unsigned long n,
                           const float *m16, float vw, float vh, float wclip);
+
+/* Portable staging for large-world graphics. Subtract a double-precision
+ * origin from each XYZ point before narrowing to float. The result feeds
+ * either projector with a matrix expressed relative to the same origin.
+ * Caller provides finite double coordinates whose local differences fit
+ * float; storage must not overlap. Already-rounded float inputs cannot be
+ * recovered. n=0 accesses no pointer. */
+void rebase_points_f64(float *out_xyz, const double *world_xyz,
+                       unsigned long n, const double origin_xyz[3]);
 
 #ifdef __cplusplus
 }
