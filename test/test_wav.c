@@ -143,6 +143,21 @@ int main(void) {
         }
     }
 
+    /* Empty buffer: both interfaces must produce the same canonical empty PCM. */
+    {
+        remove(P1);
+        check("empty one-shot accepts null samples", wav_write_pcm16(P1, NULL, 0, 2, 8000) == 0);
+        WavWriter *empty = wav_begin(P2, 2, 8000);
+        check("empty stream opens", empty != NULL);
+        if (empty) check("empty stream closes", wav_end(empty) == 0);
+        u8 *a = NULL, *b = NULL;
+        long na = slurp(P1, &a), nb = slurp(P2, &b);
+        check("empty PCM canonical header", na == 44 && check_header(a, na, 2, 8000, 0));
+        check("empty APIs byte identical", na == 44 && nb == 44 && memcmp(a,b,44) == 0);
+        free(a); free(b);
+        check("nonempty null input still rejected", wav_write_pcm16(P1, NULL, 1, 2, 8000) != 0);
+    }
+
     /* --- error handling: bad args return non-zero / NULL --- */
     check("null path -> error", wav_write_pcm16(NULL, (f32*)"", 1, 1, 8000) != 0);
     check("zero channels -> error", wav_write_pcm16(P1, (f32*)"", 1, 0, 8000) != 0);
