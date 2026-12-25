@@ -117,7 +117,7 @@ static u32 max_frames(u32 channels) {
 
 int wav_write_pcm16(const char *path, const f32 *samples,
                     u32 nframes, u32 channels, u32 sample_rate) {
-    if (!path || !samples || !valid_format(channels, sample_rate)
+    if (!path || (!samples && nframes) || !valid_format(channels, sample_rate)
         || nframes > max_frames(channels)) return 1;
     FILE *f = fopen(path, "wb");
     if (!f) return 1;

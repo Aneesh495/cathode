@@ -27,7 +27,7 @@ extern "C" {
 
 /* One-shot: write `nframes` frames of `channels`-interleaved f32 samples at
  * `sample_rate` Hz to `path` as 16-bit PCM. Returns 0 on success, non-zero on
- * error. `samples` length must be nframes*channels. */
+ * error. `samples` length must be nframes*channels (NULL is valid for zero frames). */
 int wav_write_pcm16(const char *path, const f32 *samples,
                     u32 nframes, u32 channels, u32 sample_rate);
 
