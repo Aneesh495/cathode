@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <float.h>
 
 static int failures=0, checks=0;
 static float frand(void){ return (float)rand()/(float)RAND_MAX; }
@@ -10,7 +11,7 @@ static float frand(void){ return (float)rand()/(float)RAND_MAX; }
 static void chk(const char*name, const float*g, const float*e, int n, float tol){
     checks++;
     float worst=0; int wi=0;
-    for (int i=0;i<n;++i){ float d=fabsf(g[i]-e[i]); if(d>worst){worst=d;wi=i;} }
+    for (int i=0;i<n;++i){ if (!isfinite(g[i]) || !isfinite(e[i])) { worst=INFINITY; wi=i; break; } float d=fabsf(g[i]-e[i]); if(d>worst){worst=d;wi=i;} }
     if (worst>tol){ printf("  FAIL %-22s worst %.4g at %d (got %.5f exp %.5f)\n",name,worst,wi,g[wi],e[wi]); failures++; }
     else printf("  ok   %-22s (worst %.2e)\n",name,worst);
 }
@@ -48,6 +49,26 @@ int main(void){
         int ok=1; for(int i=0;i<w*h;++i) if(dst[i]<-1e-5f||dst[i]>1.0001f) ok=0;
         checks++; if(!ok){printf("  FAIL blur stays in [0,1]\n");failures++;} else printf("  ok   blur stays in input range\n");
         free(src);free(dst);
+    }
+
+    /* Tiny positive sigma is the identity limit, not a NaN kernel. */
+    {
+        float sigmas[] = {FLT_MIN, 1e-30f};
+        float src[] = {-2.0f, 0.5f, 1.0f, 3.0f}, dst[4], ref[4], ker[16];
+        const float identity[] = {1,0,0,0,0};
+        for (unsigned i=0;i<sizeof(sigmas)/sizeof(sigmas[0]);++i) {
+            int r=blur_gaussian_kernel(ker,4,sigmas[i]);
+            chk("tiny sigma identity kernel",ker,identity,5,0);
+            blur_h_neon(dst,src,4,1,ker,r); blur_h_ref(ref,src,4,1,ker,r);
+            chk("tiny sigma NEON identity",dst,src,4,0);
+            chk("tiny sigma reference identity",ref,src,4,0);
+        }
+        float fallback[16];
+        blur_gaussian_kernel(fallback,4,0.0f);
+        blur_gaussian_kernel(ker,4,NAN);
+        chk("NaN sigma default kernel",ker,fallback,5,0);
+        blur_gaussian_kernel(ker,0,FLT_MIN);
+        chk("zero radius tiny sigma",ker,identity,1,0);
     }
 
     printf("\n%d checks, %d failures\n",checks,failures);

@@ -27,7 +27,8 @@ void blur_v_neon(float *dst, const float *src, int w, int h, const float *ker, i
 void blur_v_ref (float *dst, const float *src, int w, int h, const float *ker, int r);
 
 /* Build a normalized Gaussian kernel of radius r into ker[0..r] (r+1 taps,
- * center first). sigma controls the falloff. Returns r (clamped to <=15). */
+ * center first). Nonpositive or NaN sigma selects the default falloff;
+ * tiny positive sigma produces the identity limit. Returns r (clamped to 0..15). */
 int  blur_gaussian_kernel(float *ker, int r, float sigma);
 
 #ifdef __cplusplus
