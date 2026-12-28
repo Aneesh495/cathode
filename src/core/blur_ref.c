@@ -2,10 +2,17 @@
 #include "cathode/blur.h"
 #include <math.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <string.h>
 
 int blur_gaussian_kernel(float *ker, int r, float sigma){
     if (r<0) r=0; if (r>15) r=15;
-    if (!(sigma>0.0f)) sigma=(float)r*0.5f+0.5f;
+    /* Inspect the IEEE binary32 representation: fast-math may assume
+     * floating-point comparisons never receive NaN. */
+    uint32_t bits;
+    memcpy(&bits,&sigma,sizeof bits);
+    if ((bits & UINT32_C(0x80000000)) || bits==0 || bits>UINT32_C(0x7f800000))
+        sigma=(float)r*0.5f+0.5f;
     /* The center has exact unnormalized weight 1 even when sigma^2
      * underflows. In that limit all noncentral taps round to zero. */
     const float denom=2.0f*sigma*sigma;

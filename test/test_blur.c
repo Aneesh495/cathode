@@ -4,14 +4,19 @@
 #include <stdlib.h>
 #include <math.h>
 #include <float.h>
+#include <stdint.h>
+#include <string.h>
 
 static int failures=0, checks=0;
 static float frand(void){ return (float)rand()/(float)RAND_MAX; }
 
+static int finite_bits(float x){ uint32_t bits; memcpy(&bits,&x,sizeof bits); return (bits & UINT32_C(0x7f800000)) != UINT32_C(0x7f800000); }
+static float from_bits(uint32_t bits){ float x; memcpy(&x,&bits,sizeof x); return x; }
+
 static void chk(const char*name, const float*g, const float*e, int n, float tol){
     checks++;
     float worst=0; int wi=0;
-    for (int i=0;i<n;++i){ if (!isfinite(g[i]) || !isfinite(e[i])) { worst=INFINITY; wi=i; break; } float d=fabsf(g[i]-e[i]); if(d>worst){worst=d;wi=i;} }
+    for (int i=0;i<n;++i){ if (!finite_bits(g[i]) || !finite_bits(e[i])) { printf("  FAIL %-22s nonfinite at %d\n",name,i); failures++; return; } float d=fabsf(g[i]-e[i]); if(d>worst){worst=d;wi=i;} }
     if (worst>tol){ printf("  FAIL %-22s worst %.4g at %d (got %.5f exp %.5f)\n",name,worst,wi,g[wi],e[wi]); failures++; }
     else printf("  ok   %-22s (worst %.2e)\n",name,worst);
 }
@@ -65,8 +70,11 @@ int main(void){
         }
         float fallback[16];
         blur_gaussian_kernel(fallback,4,0.0f);
-        blur_gaussian_kernel(ker,4,NAN);
-        chk("NaN sigma default kernel",ker,fallback,5,0);
+        volatile uint32_t nan_patterns[] = {UINT32_C(0x7fc00000), UINT32_C(0xffc00000)};
+        for (unsigned i=0;i<sizeof(nan_patterns)/sizeof(nan_patterns[0]);++i) {
+            blur_gaussian_kernel(ker,4,from_bits(nan_patterns[i]));
+            chk("NaN sigma default kernel",ker,fallback,5,0);
+        }
         blur_gaussian_kernel(ker,0,FLT_MIN);
         chk("zero radius tiny sigma",ker,identity,1,0);
     }
