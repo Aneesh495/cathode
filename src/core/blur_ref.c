@@ -5,11 +5,15 @@
 
 int blur_gaussian_kernel(float *ker, int r, float sigma){
     if (r<0) r=0; if (r>15) r=15;
-    if (sigma<=0.0f) sigma=(float)r*0.5f+0.5f;
-    float sum=0.0f;
-    for (int k=0;k<=r;++k){
-        ker[k]=expf(-(float)(k*k)/(2.0f*sigma*sigma));
-        sum += (k==0)?ker[k]:2.0f*ker[k];   /* symmetric: each side counted */
+    if (!(sigma>0.0f)) sigma=(float)r*0.5f+0.5f;
+    /* The center has exact unnormalized weight 1 even when sigma^2
+     * underflows. In that limit all noncentral taps round to zero. */
+    const float denom=2.0f*sigma*sigma;
+    ker[0]=1.0f;
+    float sum=1.0f;
+    for (int k=1;k<=r;++k){
+        ker[k]=denom==0.0f?0.0f:expf(-(float)(k*k)/denom);
+        sum += 2.0f*ker[k];   /* symmetric: each side counted */
     }
     for (int k=0;k<=r;++k) ker[k]/=sum;
     return r;
