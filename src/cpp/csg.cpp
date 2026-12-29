@@ -103,21 +103,47 @@ static float eval_node(const CsgNode* nodes, int n, int idx, V3 p, int depth, bo
 // otherwise drive eval_node into ~2^depth recursion  -  an effective hang). We do
 // a DFS coloring nodes white/grey/black; a grey node reached again is a back
 // edge (cycle). Returns true iff the tree rooted at `root` is well formed.
-static bool validate(const CsgNode* nodes, int n, int idx, char* color) {
-    if (idx < 0 || idx >= n) return false;
+static bool validate(const CsgNode* nodes, int n, int idx, char* color,
+                     int depth, std::vector<int>& order, int* height, bool& shared) {
+    if (idx < 0 || idx >= n || depth > 64) return false;
     if (color[idx] == 1) return false;   // grey => cycle
-    if (color[idx] == 2) return true;    // black => already proven acyclic
+    if (color[idx] == 2) {
+        shared = true;
+        return depth + height[idx] <= 64; // preserve the recursive path limit
+    }
     color[idx] = 1;                      // grey (on the current DFS path)
     const CsgNode& nd = nodes[idx];
     bool ok = true;
     if (nd.kind == CSG_UNION || nd.kind == CSG_INTERSECT || nd.kind == CSG_SUBTRACT) {
-        ok = validate(nodes, n, nd.a, color) && validate(nodes, n, nd.b, color);
+        ok = validate(nodes, n, nd.a, color, depth+1, order, height, shared)
+          && validate(nodes, n, nd.b, color, depth+1, order, height, shared);
+        if (ok) height[idx] = 1 + std::max(height[nd.a], height[nd.b]);
     } else if (nd.kind != CSG_SPHERE && nd.kind != CSG_BOX &&
                nd.kind != CSG_CYLINDER && nd.kind != CSG_TORUS) {
         ok = false;                      // unknown kind
     }
+    if (!ok) return false;
     color[idx] = 2;                      // black (fully explored)
-    return ok;
+    order.push_back(idx);               // children always precede their parent
+    return true;
+}
+
+// Shared subexpressions have one value per voxel irrespective of their parent.
+static float eval_plan(const CsgNode* nodes, int root, V3 p,
+                       const std::vector<int>& order, float* values) {
+    for (int i : order) {
+        const CsgNode& nd = nodes[i];
+        switch (nd.kind) {
+            case CSG_SPHERE: values[i] = sd_sphere(p, {nd.center.x,nd.center.y,nd.center.z}, nd.size.x); break;
+            case CSG_BOX: values[i] = sd_box(p, {nd.center.x,nd.center.y,nd.center.z}, {nd.size.x,nd.size.y,nd.size.z}); break;
+            case CSG_CYLINDER: values[i] = sd_cylinder(p, {nd.center.x,nd.center.y,nd.center.z}, nd.size.x, nd.size.y); break;
+            case CSG_TORUS: values[i] = sd_torus(p, {nd.center.x,nd.center.y,nd.center.z}, nd.size.x, nd.size.y); break;
+            case CSG_UNION: values[i] = smin(values[nd.a], values[nd.b], nd.k); break;
+            case CSG_INTERSECT: values[i] = smax(values[nd.a], values[nd.b], nd.k); break;
+            case CSG_SUBTRACT: values[i] = smax(values[nd.a], -values[nd.b], nd.k); break;
+        }
+    }
+    return values[root];
 }
 
 } // namespace
@@ -128,9 +154,22 @@ extern "C" i32 cpp_csg_eval(f32* field, i32 nx, i32 ny, i32 nz,
         nnodes <= 0 || root < 0 || root >= nnodes) return 1;
     // Reject malformed/cyclic trees before touching a single voxel, so eval_node
     // can never be driven into runaway recursion.
+    std::vector<int> order;
+    bool shared = false;
     {
         std::vector<char> color((size_t)nnodes, 0);
-        if (!validate(nodes, nnodes, root, color.data())) return 2;
+        std::vector<int> height((size_t)nnodes, 0);
+        if (!validate(nodes, nnodes, root, color.data(), 0, order, height.data(), shared)) return 2;
+    }
+    if (shared) {
+        std::vector<float> values((size_t)nnodes);
+        for (int z = 0; z < nz; ++z)
+            for (int y = 0; y < ny; ++y)
+                for (int x = 0; x < nx; ++x) {
+                    V3 p = { (float)x, (float)y, (float)z };
+                    field[(size_t)(z*ny + y)*nx + x] = -eval_plan(nodes, root, p, order, values.data());
+                }
+        return 0;
     }
     bool ok = true;
     for (int z = 0; z < nz; ++z)
