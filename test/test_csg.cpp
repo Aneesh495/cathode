@@ -126,6 +126,54 @@ int main() {
               cpp_csg_eval(field.data(), N,N,N, dag, 3, 2) == 0);
     }
 
+
+    // Shared subexpressions: seven smooth self-unions shift the sphere
+    // field by k/4 per level. Check the whole field against the analytic SDF.
+    {
+        CsgNode nodes[8] = {};
+        nodes[0].kind = CSG_SPHERE;
+        nodes[0].center = {3.0f,4.0f,5.0f};
+        nodes[0].size = {2.5f,0,0};
+        for (int i=1; i<8; ++i){
+            nodes[i].kind=CSG_UNION; nodes[i].a=i-1; nodes[i].b=i-1; nodes[i].k=0.75f;
+        }
+        const int nx=9, ny=10, nz=11;
+        std::vector<float> actual(nx*ny*nz);
+        bool good=cpp_csg_eval(actual.data(),nx,ny,nz,nodes,8,7)==0;
+        for(int z=0;z<nz;++z) for(int y=0;y<ny;++y) for(int x=0;x<nx;++x){
+            float dx=x-3.0f,dy=y-4.0f,dz=z-5.0f;
+            float expected=2.5f-std::sqrt(dx*dx+dy*dy+dz*dz)+7.0f*0.75f*0.25f;
+            if(std::fabs(at(actual,nx,ny,x,y,z)-expected)>2e-5f)good=false;
+        }
+        check("shared smooth CSG matches 990 analytic sphere samples",good);
+    }
+
+    // Mixed shared operators must preserve the same order and output as an
+    // explicitly unfolded, nonshared tree. Include distinct child indices,
+    // both hard and smooth operators, and output on a non-cubic grid.
+    {
+        std::vector<CsgNode> dag(5);
+        dag[0].kind=CSG_SPHERE;dag[0].center={3,4,5};dag[0].size={3,0,0};
+        dag[1].kind=CSG_BOX;dag[1].center={5,6,4};dag[1].size={2,3,4};
+        dag[2].kind=CSG_UNION;dag[2].a=0;dag[2].b=1;dag[2].k=0.5f;
+        dag[3].kind=CSG_INTERSECT;dag[3].a=2;dag[3].b=0;dag[3].k=0.25f;
+        dag[4].kind=CSG_SUBTRACT;dag[4].a=3;dag[4].b=2;dag[4].k=0.0f;
+        std::vector<CsgNode> tree;
+        auto unfold=[&](auto& self,int id)->int{
+            CsgNode node=dag[id];
+            if(node.kind==CSG_UNION||node.kind==CSG_INTERSECT||node.kind==CSG_SUBTRACT){
+                node.a=self(self,node.a);node.b=self(self,node.b);
+            }
+            tree.push_back(node);return (int)tree.size()-1;
+        };
+        int tr=unfold(unfold,4);
+        std::vector<float> a(8*9*10),b(8*9*10);
+        bool good=cpp_csg_eval(a.data(),8,9,10,dag.data(),(i32)dag.size(),4)==0
+               && cpp_csg_eval(b.data(),8,9,10,tree.data(),(i32)tree.size(),tr)==0;
+        for(size_t i=0;i<a.size();++i)if(std::fabs(a[i]-b[i])>2e-5f)good=false;
+        check("mixed shared CSG matches 720 unfolded-tree samples",good);
+    }
+
     std::printf("\n%d checks, %d failures\n", checks, failures);
     if (!failures) std::printf("ALL PASS\n");
     return failures ? 1 : 0;
