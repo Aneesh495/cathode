@@ -1,0 +1,80 @@
+name: Cathode native still captures Pages
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  native-capture:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build original Apple Silicon engine
+        run: |
+          test "$(uname -m)" = arm64
+          clang --version | head -1 | grep 'clang version 21\.'
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          make -j3 all
+      - name: Render silent still captures
+        run: |
+          python3 pages-crt/build.py
+          cp pages-crt/{index.html,style.css,app.mjs} build-crt/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-crt-site
+          path: build-crt/
+  browser:
+    needs: native-capture
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-crt-site
+          path: build-crt
+      - name: Browser acceptance
+        run: |
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps chromium
+          python3 -m http.server 8038 --bind 127.0.0.1 --directory build-crt &
+          node pages-crt/check.mjs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build-crt
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: browser
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
+  production-browser:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: deploy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-crt-site
+          path: build-crt
+      - name: Verify exact public captures
+        run: |
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps chromium
+          node pages-crt/check.mjs https://aneesh495.github.io/cathode/
