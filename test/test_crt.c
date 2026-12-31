@@ -4,6 +4,7 @@
 #include "cathode/vec.h"
 #include <stdio.h>
 #include <math.h>
+#include <string.h>
 
 static int failures=0, checks=0;
 static void ok(const char*name, int cond){ checks++; if(cond) printf("  ok   %s\n",name); else {printf("  FAIL %s\n",name); failures++;} }
@@ -18,6 +19,31 @@ static int all_nonneg(const Framebuffer*fb){
 }
 static float frame_energy(const Framebuffer*fb){
     float s=0; for(int i=0;i<fb->w*fb->h*3;++i) s+=fb->px[i]; return s;
+}
+
+static void parallel_equivalence(int w, int h) {
+    CrtConfig cfg = crt_config_preset("broadcast");
+    CrtState *serial = crt_create(w,h,&cfg), *parallel = crt_create(w,h,&cfg);
+    Framebuffer *src = fb_create(w,h), *a = fb_create(w,h), *b = fb_create(w,h);
+    ok("parallel worker pool started", crt_set_workers(parallel,4) == 4);
+    int equal = 1;
+    for (int frame = 0; frame < 9; ++frame) {
+        if (frame == 4) {
+            ok("switch to serial workers", crt_set_workers(parallel,1) == 1);
+        } else if (frame == 6) {
+            ok("switch back to parallel workers", crt_set_workers(parallel,3) == 3);
+        }
+        for (int y=0;y<h;++y) for (int x=0;x<w;++x)
+            fb_set(src,x,y,col3((float)((x*7+y*13+frame)%31)/16.0f,
+                                (float)((x*17+y*3+frame*5)%29)/16.0f,
+                                (float)((x*3+y*11+frame*7)%23)/16.0f));
+        crt_process(serial,src,a);
+        crt_process(parallel,src,b);
+        if (memcmp(a->px,b->px,(size_t)w*h*3*sizeof(float)) != 0) equal = 0;
+    }
+    ok("serial and parallel decode produce bit-identical full frames", equal);
+    crt_destroy(serial); crt_destroy(parallel);
+    fb_destroy(src); fb_destroy(a); fb_destroy(b);
 }
 
 int main(void){
@@ -78,6 +104,8 @@ int main(void){
     fb_destroy(w1);fb_destroy(ow);fb_destroy(ce);fb_destroy(co);
     crt_destroy(crt);crt_destroy(crt2);crt_destroy(crt3);crt_destroy(crt4);
 
+    parallel_equivalence(7,5);
+    parallel_equivalence(65,49);
     printf("\n%d checks, %d failures\n", checks, failures);
     if(!failures) printf("ALL PASS\n");
     return failures?1:0;

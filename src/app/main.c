@@ -129,6 +129,7 @@ int main(int argc, char **argv) {
                                                    : crt_config_default();
     i32 preset_idx = 0;
     CrtState *crt = crt_create(fb_w, fb_h, &cfg);
+    crt_set_workers(crt, 4);
 
     int running = 1, paused = 0, show_hud = 1, show_help = 0;
     f64 t0 = tui_now();
@@ -177,6 +178,7 @@ int main(int argc, char **argv) {
                     disp_fb  = fb_create(fb_w, fb_h);
                     crt_destroy(crt);
                     crt = crt_create(fb_w, fb_h, &cfg);
+                    crt_set_workers(crt, 4);
                     /* re-init the scene at the new resolution */
                     if (scene && scene->destroy) scene->destroy(scene);
                     scene = scene_create(cur);

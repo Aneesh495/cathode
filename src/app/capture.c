@@ -39,6 +39,7 @@ static int render_scene_to_png(i32 idx, i32 frames, i32 w, i32 h,
     CrtConfig cfg = preset ? crt_config_preset(preset)
                   : (sc->preferred_crt ? sc->preferred_crt(sc) : crt_config_default());
     CrtState *crt = crt_create(w, h, &cfg);
+    crt_set_workers(crt, 4);
 
     Framebuffer *scene_fb = fb_create(w, h);
     Framebuffer *disp_fb  = fb_create(w, h);
@@ -82,6 +83,7 @@ static int render_scene_to_gif(i32 idx, i32 frames, i32 w, i32 h,
     CrtConfig cfg = preset ? crt_config_preset(preset)
                   : (sc->preferred_crt ? sc->preferred_crt(sc) : crt_config_default());
     CrtState *crt = crt_create(w, h, &cfg);
+    crt_set_workers(crt, 4);
     Framebuffer *scene_fb = fb_create(w, h);
     Framebuffer *disp_fb  = fb_create(w, h);
     const f32 dt = 1.0f / 30.0f;
@@ -124,6 +126,7 @@ static int render_reel(const char *out_gif, i32 hold, i32 xf, i32 w, i32 h) {
         if(A->init) A->init(A,w,h);
         CrtConfig ca=A->preferred_crt?A->preferred_crt(A):crt_config_default();
         CrtState *crtA=crt_create(w,h,&ca);
+        crt_set_workers(crtA,4);
         f32 tA=0;
         /* hold phase */
         for (i32 f=0; f<hold; ++f){
@@ -139,6 +142,7 @@ static int render_reel(const char *out_gif, i32 hold, i32 xf, i32 w, i32 h) {
             if(B->init)B->init(B,w,h);
             CrtConfig cb=B->preferred_crt?B->preferred_crt(B):crt_config_default();
             CrtState *crtB=crt_create(w,h,&cb);
+            crt_set_workers(crtB,4);
             f32 tB=0;
             for (i32 f=0; f<xf; ++f){
                 f32 a=(f32)f/(f32)(xf>1?xf-1:1);          /* 0->1 blend weight */
