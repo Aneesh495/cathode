@@ -63,14 +63,24 @@ ThreadPool *tp_create(i32 nthreads) {
         nthreads = (hw > 0) ? (i32)hw : 4;
     }
     ThreadPool *tp = (ThreadPool *)calloc(1, sizeof(ThreadPool));
-    tp->n = nthreads;
+    if (!tp) return NULL;
     tp->threads = (pthread_t *)calloc((size_t)nthreads, sizeof(pthread_t));
-    pthread_mutex_init(&tp->mtx, NULL);
-    pthread_cond_init(&tp->work_ready, NULL);
-    pthread_cond_init(&tp->work_done, NULL);
-    tp->generation = 0;
-    for (i32 i = 0; i < nthreads; ++i)
-        pthread_create(&tp->threads[i], NULL, worker_main, tp);
+    if (!tp->threads) { free(tp); return NULL; }
+    if (pthread_mutex_init(&tp->mtx, NULL)) {
+        free(tp->threads); free(tp); return NULL;
+    }
+    if (pthread_cond_init(&tp->work_ready, NULL)) {
+        pthread_mutex_destroy(&tp->mtx); free(tp->threads); free(tp); return NULL;
+    }
+    if (pthread_cond_init(&tp->work_done, NULL)) {
+        pthread_cond_destroy(&tp->work_ready);
+        pthread_mutex_destroy(&tp->mtx); free(tp->threads); free(tp); return NULL;
+    }
+    for (i32 i = 0; i < nthreads; ++i) {
+        if (pthread_create(&tp->threads[i], NULL, worker_main, tp)) break;
+        ++tp->n;
+    }
+    if (!tp->n) { tp_destroy(tp); return NULL; }
     return tp;
 }
 
@@ -91,8 +101,8 @@ void tp_destroy(ThreadPool *tp) {
 i32 tp_threads(const ThreadPool *tp) { return tp ? tp->n : 1; }
 
 void tp_run_bands(ThreadPool *tp, i32 height, BandFn fn, void *user) {
-    if (!tp || height <= 0) return;
-    if (!fn) return;
+    if (height <= 0 || !fn) return;
+    if (!tp) { fn(user, 0, height); return; }
     /* More bands than threads => finer granularity for work stealing. */
     i32 nbands = tp->n * 4;
     if (nbands > height) nbands = height;

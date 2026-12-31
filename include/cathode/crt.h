@@ -61,6 +61,8 @@ CrtConfig crt_config_preset(const char *name); /* "trinitron","broadcast","vhs",
 
 CrtState *crt_create(i32 w, i32 h, const CrtConfig *cfg);
 void      crt_destroy(CrtState *s);
+/* Configure persistent decode workers (1 = serial); return actual worker count. */
+i32       crt_set_workers(CrtState *s, i32 workers);
 void      crt_set_config(CrtState *s, const CrtConfig *cfg);
 
 /* Process one frame: src linear RGB -> dst display RGB. src/dst may differ.

@@ -67,11 +67,7 @@ Methodology and detailed tables: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 | Numeric fidelity | **<0.01% NRMSE** | **<0.5% NRMSE** | Encode→decode (and neon↔ref) over **≥13,000** randomized + edge vectors |
 | Frame time (TUI/retro) | **<1–3 ms/frame** | **<16.6 ms** (60 fps) | Interactive TUI (~2k cells, ~0.45 ms) & retro capture (320×240, ~2.9 ms) |
 
-**Threading context**: The rasterizer and CRT display chain (`crt_process`) run strictly
-single-threaded on the CPU. At retro/terminal resolutions (96×72 golden regression, 320×240 NTSC),
-frames render in <0.5–3 ms (>300 fps). At 1440p (3.69M pixels), single-threaded scene rasterization
-takes ~21 ms and the full multi-pass physical CRT emulation (bloom, phosphor IIR, scanlines, barrel distortion)
-takes ~150 ms (~6 fps). Secondary microbench detail lives in `docs/BENCHMARKS.md`.
+**Threading context**: The interactive and capture tools use a persistent worker pool for independent composite encode/decode scanline bands. Each band owns its scratch arrays and output rows; the phase tables are read-only and row-indexed noise is deterministic. The subsequent phosphor, bloom and display-geometry passes remain serial. The native test compares complete serial and parallel frames byte-for-byte across worker-count changes, noise, bloom and persistence. See [scanline ownership](docs/CRT_SCANLINE_BANDS.md) for the decomposition and limitations; no end-to-end speedup is inferred from isolated kernel timings.
 
 ## Build and run
 

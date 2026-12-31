@@ -27,18 +27,19 @@
 #include "cathode/crt.h"
 #include "cathode/dsp.h"
 #include "cathode/vec.h"
+#include "threadpool.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <limits.h>
 
 struct CrtState {
     i32 w, h;
     CrtConfig cfg;
-    /* per-scanline scratch (length w) */
-    f32 *sY, *sI, *sQ;          /* YIQ rows */
-    f32 *comp;                  /* composite signal */
-    f32 *dY, *dI, *dQ;          /* decoded YIQ */
-    f32 *tmp;                   /* filter scratch */
+    /* One independent 14*w float scratch slice per scheduled band. */
+    f32 *rows;
+    ThreadPool *pool;
+    i32 band_h;
     f32 *cosph, *sinph;         /* subcarrier tables per column (per frame) */
     /* full-frame buffers */
     f32 *decoded;               /* w*h*3 RGB after decode */
@@ -113,17 +114,23 @@ CrtConfig crt_config_preset(const char *name) {
 static f32 *falloc(i32 n) { return (f32 *)calloc((size_t)n, sizeof(f32)); }
 
 CrtState *crt_create(i32 w, i32 h, const CrtConfig *cfg) {
+    if (w <= 0 || h <= 0 || w > INT_MAX/14 || (size_t)w*h > INT_MAX/3) return NULL;
     CrtState *s = (CrtState *)calloc(1, sizeof(CrtState));
     if (!s) return NULL;
     s->w = w; s->h = h;
     s->cfg = cfg ? *cfg : crt_config_default();
-    s->sY=falloc(w); s->sI=falloc(w); s->sQ=falloc(w);
-    s->comp=falloc(w); s->dY=falloc(w); s->dI=falloc(w); s->dQ=falloc(w);
-    s->tmp=falloc(w); s->cosph=falloc(w); s->sinph=falloc(w);
+    s->rows=falloc(14*w);
+    s->band_h=h;
+    s->cosph=falloc(w); s->sinph=falloc(w);
     s->decoded=falloc(w*h*3);
     s->phosphor=falloc(w*h*3);
     s->bloom=falloc(w*h*3);
     s->bloom2=falloc(w*h*3);
+    if (!s->rows || !s->cosph || !s->sinph || !s->decoded ||
+        !s->phosphor || !s->bloom || !s->bloom2) {
+        crt_destroy(s);
+        return NULL;
+    }
     s->rng = 0x1234567u;
     s->have_phosphor = 0;
     return s;
@@ -131,11 +138,33 @@ CrtState *crt_create(i32 w, i32 h, const CrtConfig *cfg) {
 
 void crt_destroy(CrtState *s) {
     if (!s) return;
-    free(s->sY);free(s->sI);free(s->sQ);free(s->comp);
-    free(s->dY);free(s->dI);free(s->dQ);free(s->tmp);
+    tp_destroy(s->pool);
+    free(s->rows);
     free(s->cosph);free(s->sinph);
     free(s->decoded);free(s->phosphor);free(s->bloom);free(s->bloom2);
     free(s);
+}
+
+i32 crt_set_workers(CrtState *s, i32 workers) {
+    if (!s) return 0;
+    if (workers < 1) workers = 1;
+    if (workers > 16) workers = 16;
+    ThreadPool *pool = workers > 1 ? tp_create(workers) : NULL;
+    i32 n = tp_threads(pool);
+    i32 bands = pool ? n * 4 : 1;
+    if (bands > s->h) bands = s->h;
+    if (bands < 1) bands = 1;
+    f32 *rows = (f32 *)calloc((size_t)14 * s->w * bands, sizeof(f32));
+    if (!rows) {
+        tp_destroy(pool);
+        return tp_threads(s->pool);
+    }
+    tp_destroy(s->pool);
+    free(s->rows);
+    s->rows = rows;
+    s->pool = pool;
+    s->band_h = (s->h + bands - 1) / bands;
+    return n;
 }
 
 void crt_set_config(CrtState *s, const CrtConfig *cfg) {
@@ -171,6 +200,100 @@ static void build_luma_kernel(f32 *ker, int *r) {
     for (int k=0;k<=2;++k) ker[k]/=sum;
 }
 
+typedef struct {
+    CrtState *s;
+    const Framebuffer *src;
+    const f32 *ck, *lk;
+    int cr, lr;
+} DecodeJob;
+
+static void decode_band(void *opaque, i32 y0, i32 y1) {
+    const DecodeJob *job = (const DecodeJob *)opaque;
+    CrtState *s = job->s;
+    const Framebuffer *src = job->src;
+    const CrtConfig *c = &s->cfg;
+    const i32 w = s->w;
+    const f32 *ck = job->ck, *lk = job->lk;
+    int cr = job->cr, lr = job->lr;
+    f32 *row_scratch = s->rows + (size_t)(y0 / s->band_h) * 14 * w;
+    f32 *sY = row_scratch, *sI = sY + w, *sQ = sI + w;
+    f32 *comp = sQ + w, *dY = comp + w, *dI = dY + w, *dQ = dI + w;
+    f32 *tmp = dQ + w, *rgbrow = tmp + w, *yiqrow = rgbrow + 3*w;
+    const f32 sat = c->saturation, con = c->contrast, bri = c->brightness;
+
+    /* ---------- ENCODE + DECODE, scanline by scanline ---------- */
+    for (i32 y = y0; y < y1; ++y) {
+        const f32 *row = &src->px[(size_t)y * w * 3];
+
+        /* pre-gain in RGB, then RGB->YIQ for the whole row */
+        for (i32 x = 0; x < w; ++x) {
+            f32 r = row[3*x+0], g = row[3*x+1], b = row[3*x+2];
+            /* contrast around 0.5, brightness offset */
+            r = (r - 0.5f)*con + 0.5f + bri;
+            g = (g - 0.5f)*con + 0.5f + bri;
+            b = (b - 0.5f)*con + 0.5f + bri;
+            tmp[x] = r; /* stash R,G,B via three separate scratch arrays */
+            dY[x] = g;
+            dQ[x] = b;
+        }
+        /* Convert using interleaved input/output private to this band. */
+        for (i32 x = 0; x < w; ++x) {
+            rgbrow[3*x+0] = tmp[x];
+            rgbrow[3*x+1] = dY[x];
+            rgbrow[3*x+2] = dQ[x];
+        }
+        dsp_rgb2yiq_neon(yiqrow, rgbrow, (unsigned long)w);
+        for (i32 x = 0; x < w; ++x) {
+            sY[x] = yiqrow[3*x+0];
+            sI[x] = yiqrow[3*x+1] * sat;   /* saturation scales chroma */
+            sQ[x] = yiqrow[3*x+2] * sat;
+        }
+
+        /* COMPOSITE ENCODE: c(x) = Y + I cos + Q sin, + ringing + noise */
+        for (i32 x = 0; x < w; ++x) {
+            f32 sample = sY[x] + sI[x]*s->cosph[x] + sQ[x]*s->sinph[x];
+            comp[x] = sample;
+        }
+        /* ringing: high-pass overshoot (comp - blurred) added back */
+        if (c->ringing > 0.0f) {
+            dsp_fir_sym_neon(tmp, comp, (unsigned long)w, lk, lr);
+            for (i32 x = 0; x < w; ++x)
+                comp[x] += c->ringing * (comp[x] - tmp[x]);
+        }
+        /* Channel noise. The RNG is re-seeded from (row, frame&3) rather than
+         * advanced continuously, so the noise pattern REPEATS on a 4-frame cycle
+         * instead of being fresh every frame. Continuous noise made every pixel
+         * differ on every frame, which defeated the terminal presenter's diff and
+         * was a large part of why the interactive demo ran at a few fps. A short
+         * repeat still reads as analog grain to the eye. */
+        if (c->noise > 0.0f) {
+            u32 nrng = 0x9E3779B9u ^ ((u32)y * 2654435761u)
+                     ^ ((u32)(c->frame & 3) * 40503u);
+            if (!nrng) nrng = 1u;
+            for (i32 x = 0; x < w; ++x)
+                comp[x] += c->noise * noisef(&nrng);
+        }
+
+        /* COMPOSITE DECODE.
+         * Y' = lowpass(comp). */
+        dsp_fir_sym_neon(dY, comp, (unsigned long)w, lk, lr);
+        /* I' = lowpass(2 comp cos), Q' = lowpass(2 comp sin). */
+        for (i32 x = 0; x < w; ++x) tmp[x] = 2.0f * comp[x] * s->cosph[x];
+        dsp_fir_sym_neon(dI, tmp, (unsigned long)w, ck, cr);
+        for (i32 x = 0; x < w; ++x) tmp[x] = 2.0f * comp[x] * s->sinph[x];
+        dsp_fir_sym_neon(dQ, tmp, (unsigned long)w, ck, cr);
+
+        /* YIQ->RGB back into decoded frame */
+        for (i32 x = 0; x < w; ++x) {
+            yiqrow[3*x+0] = dY[x];
+            yiqrow[3*x+1] = dI[x];
+            yiqrow[3*x+2] = dQ[x];
+        }
+        dsp_yiq2rgb_neon(&s->decoded[(size_t)y*w*3], yiqrow, (unsigned long)w);
+    }
+
+}
+
 void crt_process(CrtState *s, const Framebuffer *src, Framebuffer *dst) {
     const i32 w = s->w, h = s->h;
     const CrtConfig *c = &s->cfg;
@@ -195,82 +318,9 @@ void crt_process(CrtState *s, const Framebuffer *src, Framebuffer *dst) {
         s->sinph[x] = sinf(phi);
     }
 
-    const f32 sat = c->saturation, con = c->contrast, bri = c->brightness;
-
-    /* ---------- ENCODE + DECODE, scanline by scanline ---------- */
-    for (i32 y = 0; y < h; ++y) {
-        const f32 *row = &src->px[(size_t)y * w * 3];
-
-        /* pre-gain in RGB, then RGB->YIQ for the whole row */
-        /* Reuse comp as an interleaved RGB scratch, then convert. */
-        for (i32 x = 0; x < w; ++x) {
-            f32 r = row[3*x+0], g = row[3*x+1], b = row[3*x+2];
-            /* contrast around 0.5, brightness offset */
-            r = (r - 0.5f)*con + 0.5f + bri;
-            g = (g - 0.5f)*con + 0.5f + bri;
-            b = (b - 0.5f)*con + 0.5f + bri;
-            s->tmp[x] = r; /* stash R,G,B via three separate scratch arrays */
-            s->dY[x] = g;
-            s->dQ[x] = b;
-        }
-        /* Convert RGB->YIQ for the row: build an interleaved RGB scratch in the
-         * bloom buffer's first 3w floats, run the NEON kernel into bloom2. */
-        f32 *rgbrow = s->bloom;   /* borrow w*h*3; use first 3w for a row */
-        for (i32 x = 0; x < w; ++x) {
-            rgbrow[3*x+0] = s->tmp[x];
-            rgbrow[3*x+1] = s->dY[x];
-            rgbrow[3*x+2] = s->dQ[x];
-        }
-        f32 *yiqrow = s->bloom2;
-        dsp_rgb2yiq_neon(yiqrow, rgbrow, (unsigned long)w);
-        for (i32 x = 0; x < w; ++x) {
-            s->sY[x] = yiqrow[3*x+0];
-            s->sI[x] = yiqrow[3*x+1] * sat;   /* saturation scales chroma */
-            s->sQ[x] = yiqrow[3*x+2] * sat;
-        }
-
-        /* COMPOSITE ENCODE: c(x) = Y + I cos + Q sin, + ringing + noise */
-        for (i32 x = 0; x < w; ++x) {
-            f32 comp = s->sY[x] + s->sI[x]*s->cosph[x] + s->sQ[x]*s->sinph[x];
-            s->comp[x] = comp;
-        }
-        /* ringing: high-pass overshoot (comp - blurred) added back */
-        if (c->ringing > 0.0f) {
-            dsp_fir_sym_neon(s->tmp, s->comp, (unsigned long)w, lk, lr);
-            for (i32 x = 0; x < w; ++x)
-                s->comp[x] += c->ringing * (s->comp[x] - s->tmp[x]);
-        }
-        /* Channel noise. The RNG is re-seeded from (row, frame&3) rather than
-         * advanced continuously, so the noise pattern REPEATS on a 4-frame cycle
-         * instead of being fresh every frame. Continuous noise made every pixel
-         * differ on every frame, which defeated the terminal presenter's diff and
-         * was a large part of why the interactive demo ran at a few fps. A short
-         * repeat still reads as analog grain to the eye. */
-        if (c->noise > 0.0f) {
-            u32 nrng = 0x9E3779B9u ^ ((u32)y * 2654435761u)
-                     ^ ((u32)(c->frame & 3) * 40503u);
-            if (!nrng) nrng = 1u;
-            for (i32 x = 0; x < w; ++x)
-                s->comp[x] += c->noise * noisef(&nrng);
-        }
-
-        /* COMPOSITE DECODE.
-         * Y' = lowpass(comp). */
-        dsp_fir_sym_neon(s->dY, s->comp, (unsigned long)w, lk, lr);
-        /* I' = lowpass(2 comp cos), Q' = lowpass(2 comp sin). */
-        for (i32 x = 0; x < w; ++x) s->tmp[x] = 2.0f * s->comp[x] * s->cosph[x];
-        dsp_fir_sym_neon(s->dI, s->tmp, (unsigned long)w, ck, cr);
-        for (i32 x = 0; x < w; ++x) s->tmp[x] = 2.0f * s->comp[x] * s->sinph[x];
-        dsp_fir_sym_neon(s->dQ, s->tmp, (unsigned long)w, ck, cr);
-
-        /* YIQ->RGB back into decoded frame */
-        for (i32 x = 0; x < w; ++x) {
-            yiqrow[3*x+0] = s->dY[x];
-            yiqrow[3*x+1] = s->dI[x];
-            yiqrow[3*x+2] = s->dQ[x];
-        }
-        dsp_yiq2rgb_neon(&s->decoded[(size_t)y*w*3], yiqrow, (unsigned long)w);
-    }
+    DecodeJob job = {s, src, ck, lk, cr, lr};
+    tp_run_bands(s->pool, h, decode_band, &job);
+    f32 *tmp = s->rows, *comp = tmp + w; /* reuse after the join */
 
     /* ---------- PHOSPHOR PERSISTENCE (temporal IIR) ---------- */
     if (!s->have_phosphor) {
@@ -302,9 +352,9 @@ void crt_process(CrtState *s, const Framebuffer *src, Framebuffer *dst) {
         for (i32 ch = 0; ch < 3; ++ch) {
             for (i32 y = 0; y < h; ++y) {
                 /* gather channel row */
-                for (i32 x = 0; x < w; ++x) s->tmp[x] = s->bloom[((size_t)y*w+x)*3+ch];
-                dsp_fir_sym_neon(s->comp, s->tmp, (unsigned long)w, bk, br);
-                for (i32 x = 0; x < w; ++x) s->bloom2[((size_t)y*w+x)*3+ch] = s->comp[x];
+                for (i32 x = 0; x < w; ++x) tmp[x] = s->bloom[((size_t)y*w+x)*3+ch];
+                dsp_fir_sym_neon(comp, tmp, (unsigned long)w, bk, br);
+                for (i32 x = 0; x < w; ++x) s->bloom2[((size_t)y*w+x)*3+ch] = comp[x];
             }
         }
         /* vertical blur bloom2 -> bloom (column gather) */
