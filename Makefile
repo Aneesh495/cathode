@@ -223,13 +223,13 @@ test: tests
 .PHONY: bench-mat4
 bench-mat4: dirs
 	$(CC) $(filter-out $(DEPFLAGS),$(CFLAGS)) test/bench_simd.c \
-	    src/asm/simd_neon.s src/core/simd_ref.c src/asm/dsp_neon.s src/core/dsp_ref.c \
+	    test/mat4_columns.s src/asm/simd_neon.s src/core/simd_ref.c src/asm/dsp_neon.s src/core/dsp_ref.c \
 	    -o $(BIN)/bench_simd $(LDFLAGS)
 	$(BIN)/bench_simd --mat4-only
 
 bench: dirs
 	$(CC) $(filter-out $(DEPFLAGS),$(CFLAGS)) test/bench_all.c \
-	    src/asm/simd_neon.s src/core/simd_ref.c src/asm/dsp_neon.s src/core/dsp_ref.c \
+	    test/mat4_columns.s src/asm/simd_neon.s src/core/simd_ref.c src/asm/dsp_neon.s src/core/dsp_ref.c \
 	    src/asm/fastmath_neon.s src/core/fastmath_ref.c \
 	    src/asm/raykernel_neon.s src/core/raykernel_ref.c \
 	    src/asm/blur_neon.s src/core/blur_ref.c \
