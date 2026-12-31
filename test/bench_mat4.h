@@ -7,7 +7,7 @@
 #include <time.h>
 
 enum { MAT4_CASES = 256, MAT4_TRIALS = 5, MAT4_REPS = 2097152, MAT4_MAX_REPS = 536870912 };
-extern void mat4_mul_neon_columns(float *, const float *, const float *);
+extern void mat4_mul_neon_packed(float *, const float *, const float *);
 typedef void (*Mat4Kernel)(float *, const float *, const float *);
 typedef struct {
     float a[MAT4_CASES][16], b[MAT4_CASES][16], out[MAT4_CASES][16];
@@ -59,7 +59,7 @@ static int benchmark_mat4(void) {
     }
     // Select one shared repetition count using the fastest observed trial.
     // This avoids claiming a stable comparison from only a few milliseconds.
-    Mat4Kernel kernels[] = {mat4_mul_neon, mat4_mul_ref, mat4_mul_neon_columns};
+    Mat4Kernel kernels[] = {mat4_mul_neon_packed, mat4_mul_ref, mat4_mul_neon};
     int reps = MAT4_REPS;
     for (;;) {
         double fastest = INFINITY;
