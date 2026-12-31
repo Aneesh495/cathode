@@ -4,6 +4,7 @@
  * resolutions.
  * ========================================================================== */
 #include "cathode/simd.h"
+#include "bench_mat4.h"
 #include "cathode/dsp.h"
 #include "cathode/fastmath.h"
 #include "cathode/raykernel.h"
@@ -28,12 +29,7 @@ int main(void){
     printf("== CATHODE NEON kernel microbenchmarks (Apple Silicon) ==\n");
     volatile float sink=0;
 
-    /* mat4_mul */
-    { float a[16],b[16],o[16]; for(int i=0;i<16;++i){a[i]=i*0.1f;b[i]=(16-i)*0.07f;}
-      long R=20000000;
-      double tn=TIME(R, mat4_mul_neon(o,a,b)); sink+=o[0];
-      double tr=TIME(R, mat4_mul_ref(o,a,b));  sink+=o[0];
-      line("mat4_mul", tn,tr,(double)R); }
+    if (benchmark_mat4()) return 1;
 
     /* dsp rgb2yiq */
     { unsigned long P=4096; float*rgb=malloc(P*3*4),*out=malloc(P*3*4);

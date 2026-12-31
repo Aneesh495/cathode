@@ -27,6 +27,8 @@ jobs:
         run: make -j3 all
       - name: Run C, Rust, C++, golden, and integration tests
         run: make -j3 test-all
+      - name: Measure matrix kernels on the same workload
+        run: make bench-mat4
       - name: Exercise headless preview capture
         run: |
           build/bin/capture --gif demoscene 30 assets/ci-preview.gif 320 240

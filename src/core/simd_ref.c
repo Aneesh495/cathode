@@ -4,16 +4,19 @@
  * ========================================================================== */
 #include "cathode/simd.h"
 #include <math.h>
+#include <string.h>
 
 void mat4_mul_ref(float *out, const float *a, const float *b) {
+    float product[16];
     for (int col = 0; col < 4; ++col) {
         for (int row = 0; row < 4; ++row) {
             float s = 0.0f;
             for (int k = 0; k < 4; ++k)
                 s += a[k * 4 + row] * b[col * 4 + k];
-            out[col * 4 + row] = s;
+            product[col * 4 + row] = s;
         }
     }
+    memcpy(out, product, sizeof product);
 }
 
 void mat4_transform_ref(float *out, const float *m, const float *v) {

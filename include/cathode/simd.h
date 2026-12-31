@@ -8,8 +8,8 @@
  * The test harness (test/test_simd.c) proves the two agree numerically.
  * Column-major 4x4 matrices (OpenGL convention): m[col*4 + row].
  *
- * Documented SIMD speedup: mat4_mul_neon is ~4-7x the -O3 C reference
- * on Apple Silicon (docs/BENCHMARKS.md). That kernel backs the CPU rasterizer.
+ * Matrix multiplication permits overlapping inputs and output. Compare
+ * throughput on the same workload using make bench-mat4 (docs/BENCHMARKS.md).
  * ========================================================================== */
 #ifndef CATHODE_SIMD_H
 #define CATHODE_SIMD_H

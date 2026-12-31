@@ -32,7 +32,6 @@ _mat4_mul_neon:
     fmla    v16.4s, v1.4s, v4.s[1]                // + A1 * b1
     fmla    v16.4s, v2.4s, v4.s[2]                // + A2 * b2
     fmla    v16.4s, v3.4s, v4.s[3]                // + A3 * b3
-    str     q16, [x0]
 
     // ---- output column 1 ----
     add     x3, x2, #16
@@ -41,7 +40,6 @@ _mat4_mul_neon:
     fmla    v17.4s, v1.4s, v5.s[1]
     fmla    v17.4s, v2.4s, v5.s[2]
     fmla    v17.4s, v3.4s, v5.s[3]
-    str     q17, [x0, #16]
 
     // ---- output column 2 ----
     add     x3, x2, #32
@@ -50,7 +48,6 @@ _mat4_mul_neon:
     fmla    v18.4s, v1.4s, v6.s[1]
     fmla    v18.4s, v2.4s, v6.s[2]
     fmla    v18.4s, v3.4s, v6.s[3]
-    str     q18, [x0, #32]
 
     // ---- output column 3 ----
     add     x3, x2, #48
@@ -59,7 +56,9 @@ _mat4_mul_neon:
     fmla    v19.4s, v1.4s, v7.s[1]
     fmla    v19.4s, v2.4s, v7.s[2]
     fmla    v19.4s, v3.4s, v7.s[3]
-    str     q19, [x0, #48]
+    // No operand reads remain: stores also support partial overlap.
+    stp     q16, q17, [x0]
+    stp     q18, q19, [x0, #32]
 
     ret
 

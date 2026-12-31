@@ -220,6 +220,13 @@ test: tests
 	[ $$fail -eq 0 ]
 
 # ---- convenience ------------------------------------------------------------
+.PHONY: bench-mat4
+bench-mat4: dirs
+	$(CC) $(filter-out $(DEPFLAGS),$(CFLAGS)) test/bench_simd.c \
+	    src/asm/simd_neon.s src/core/simd_ref.c src/asm/dsp_neon.s src/core/dsp_ref.c \
+	    -o $(BIN)/bench_simd $(LDFLAGS)
+	$(BIN)/bench_simd --mat4-only
+
 bench: dirs
 	$(CC) $(filter-out $(DEPFLAGS),$(CFLAGS)) test/bench_all.c \
 	    src/asm/simd_neon.s src/core/simd_ref.c src/asm/dsp_neon.s src/core/dsp_ref.c \
