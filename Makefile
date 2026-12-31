@@ -175,7 +175,7 @@ test_blur_OBJ    := src/asm/blur_neon.s src/core/blur_ref.c
 test_sph_OBJ     := src/physics/sph.c src/core/framebuffer.c
 test_project_OBJ := src/asm/project_neon.s src/core/simd_ref.c
 test_project_rebased_OBJ := src/core/simd_ref.c
-test_render_props_OBJ := src/render/raster.c src/render/mesh.c src/render/sdf.c src/render/crt.c src/core/framebuffer.c src/core/noise.c src/core/dsp_ref.c src/asm/simd_neon.s src/core/simd_ref.c src/asm/dsp_neon.s
+test_render_props_OBJ := src/app/threadpool.c src/render/raster.c src/render/mesh.c src/render/sdf.c src/render/crt.c src/core/framebuffer.c src/core/noise.c src/core/dsp_ref.c src/asm/simd_neon.s src/core/simd_ref.c src/asm/dsp_neon.s
 test_gravkernel_OBJ := src/asm/gravkernel_neon.s src/core/gravkernel_ref.c
 test_text_OBJ   := src/render/text.c src/core/framebuffer.c
 test_wav_OBJ    := src/core/wav.c
@@ -234,7 +234,7 @@ bench: dirs
 	    src/asm/raykernel_neon.s src/core/raykernel_ref.c \
 	    src/asm/blur_neon.s src/core/blur_ref.c \
 	    src/asm/fractalkernel_neon.s src/core/fractalkernel.c src/core/fractalkernel_ref.c \
-	    src/render/crt.c src/core/framebuffer.c \
+	    src/app/threadpool.c src/render/crt.c src/core/framebuffer.c \
 	    -o $(BIN)/bench_all $(LDFLAGS)
 	$(BIN)/bench_all
 
