@@ -3,6 +3,8 @@
  * reference for the hot kernels. Prints throughput + speedup ratios.
  * ========================================================================== */
 #include "cathode/simd.h"
+#include "bench_mat4.h"
+#include <string.h>
 #include "cathode/dsp.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,21 +28,14 @@ static double now_s(void) {
     last_time = _t1 - _t0;                                              \
 } while (0)
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--mat4-only") == 0) return benchmark_mat4();
+    if (argc != 1) return 2;
     double last_time = 0, tn = 0, tr = 0;
     printf("== CATHODE NEON vs C-reference microbenchmarks ==\n");
     volatile float sink = 0;
 
-    /* ---- mat4_mul ---- */
-    {
-        float a[16], b[16], o[16];
-        for (int i = 0; i < 16; ++i) { a[i] = (float)(i+1)*0.1f; b[i] = (float)(16-i)*0.07f; }
-        const long N = 50000000;
-        printf("mat4_mul (4x4 * 4x4):\n");
-        BENCH("NEON asm", N, mat4_mul_neon(o, a, b)); tn = last_time; sink += o[0];
-        BENCH("C reference", N, mat4_mul_ref(o, a, b)); tr = last_time; sink += o[0];
-        printf("  >> speedup: %.2fx\n", tr / tn);
-    }
+    if (benchmark_mat4()) return 1;
 
     /* ---- saxpy over a big array (memory bound, shows vector width) ---- */
     {

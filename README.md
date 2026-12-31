@@ -19,7 +19,7 @@ Render this preview with `build/bin/capture --gif demoscene 150 docs/media/catho
 
 | | |
 | --- | --- |
-| Rasterizer | AArch64 NEON CPU rasterizer; **50+** scenes, measured **~6.7×** NEON-vs-C speedup on the mat4 hot path, <1 ms scene render at retro/TUI resolutions |
+| Rasterizer | AArch64 NEON CPU rasterizer; **50+** scenes, paired NEON/C mat4 benchmark, <1 ms scene render at retro/TUI resolutions |
 | NTSC DSP | RGB → YIQ → **I/Q (QAM) composite** encode/decode; **~330 MS/s** measured sustained (floor **≥114 MS/s**) with **<0.01% NRMSE** across **≥13K** vectors |
 | Languages | C11 core + ~1.8k lines of NEON asm + Rust compute + C++ subsystems over a C ABI |
 | Verify | Cross-language unit/property/golden/integration suite; ASan / UBSan / TSan clean |
@@ -53,7 +53,7 @@ Render this preview with `build/bin/capture --gif demoscene 150 docs/media/catho
   on a color subcarrier, then decoded with a comb/notch path so bleed and
   dot-crawl fall out of the math.
 - **Full engine surface.** Rasterizer, ray-marcher, physics, noise, PNG/GIF/WAV
-  encoders, threaded tile scheduler, and a diffing terminal presenter.
+  encoders, an internal row-band worker helper (not wired into the render pipeline), and a diffing terminal presenter.
 
 ## Performance (measured results & gates)
 
@@ -62,7 +62,7 @@ Methodology and detailed tables: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 | Metric | Measured | Gate / Floor | How to read it |
 | --- | --- | --- | --- |
-| NEON speedup | **~6.7×** | **~4×** vs `-O3` C reference | `mat4_mul` transform hot path (640 Mops/s NEON vs 92 Mops/s C) |
+| NEON comparison | Re-measured per run | Same `-O3` C workload | `make bench-mat4`, alternating median trials |
 | Composite DSP | **~330 MS/s** | **≥114 MS/s** throughput | Sustained RGB↔YIQ + I/Q modulate/demodulate kernels |
 | Numeric fidelity | **<0.01% NRMSE** | **<0.5% NRMSE** | Encode→decode (and neon↔ref) over **≥13,000** randomized + edge vectors |
 | Frame time (TUI/retro) | **<1–3 ms/frame** | **<16.6 ms** (60 fps) | Interactive TUI (~2k cells, ~0.45 ms) & retro capture (320×240, ~2.9 ms) |

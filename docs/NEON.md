@@ -56,9 +56,7 @@ asm ships without a passing equivalence test.
 
 ## Measured wins (`make bench`, Apple Silicon)
 
-`mat4_mul` (compute-dense; backs the CPU rasterizer / project path) runs
-**~4× faster** than the `-O3` C reference. That **~4×** figure is the documented
-rasterizer speedup. Streaming kernels (saxpy, `rgb2yiq`) are memory-bandwidth-
+`mat4_mul` uses a paired, alias-safe C/NEON comparison via `make bench-mat4`; rates are host-specific and not rasterizer frame speedups. Streaming kernels (saxpy, `rgb2yiq`) are memory-bandwidth-
 bound, so auto-vectorized C ties hand asm - expected. Do not claim 4× on those
 kernels. Composite I/Q DSP throughput and NRMSE gates are in `docs/BENCHMARKS.md`
 (≥114 MS/s, &lt;0.5% NRMSE over ≥13K vectors).

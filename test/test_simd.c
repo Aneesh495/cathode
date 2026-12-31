@@ -50,8 +50,8 @@ int main(void) {
         chk_arr("mat4_mul", o1, o2, 16, 1e-5f);
     }
 
-    /* The assembly snapshots both operands before writing its result. The C
-       reference must provide the same behavior, including partial overlap. */
+    /* Compute an independent out-of-place result before testing exact and
+       partial operand overlap in both implementations. */
     for (int t = 0; t < 12; ++t) {
         float a[16], b[16], expected[16], x[32], y[16];
         for (int i = 0; i < 16; ++i) {
@@ -68,6 +68,12 @@ int main(void) {
         for (int i = 0; i < 16; ++i) x[i] = a[i];
         mat4_mul_ref(x + 3, x, b);
         chk_arr("mat4_ref overlap", x + 3, expected, 16, 1e-5f);
+        for (int i = 0; i < 16; ++i) x[i] = b[i];
+        mat4_mul_ref(x + 3, a, x);
+        chk_arr("mat4_ref b overlap", x + 3, expected, 16, 1e-5f);
+        for (int i = 0; i < 16; ++i) x[i] = b[i];
+        mat4_mul_neon(x + 3, a, x);
+        chk_arr("mat4_neon b overlap", x + 3, expected, 16, 1e-5f);
     }
 
     /* mat4_transform */

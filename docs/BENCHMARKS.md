@@ -1,7 +1,7 @@
 # CATHODE - Benchmarks
 
 Hand-written NEON kernels vs portable C references, both at `-O3 -ffast-math`
-(so C is auto-vectorized - a fair baseline). Measured on Apple Silicon (arm64).
+(the compiler may auto-vectorize C). Measured on Apple Silicon (arm64).
 Reproduce with `make bench`.
 
 ## Primary performance gates
@@ -11,7 +11,7 @@ results on Apple Silicon hardware (arm64, Apple Clang -O3 -ffast-math).
 
 | Metric | Gate / Baseline | Measured | Harness | Context & Notes |
 | --- | --- | --- | --- | --- |
-| Rasterizer NEON speedup | **~4×** | **~6.7×** (640 vs 92 Mops/s) | `mat4_mul` NEON vs C reference | Compute-dense transform kernel on the CPU rasterizer path |
+| Matrix multiply | Numerical equivalence | Fresh per-run median | `make bench-mat4` | Same input pairs and output observability; no fixed speedup target |
 | NTSC composite throughput | **≥114 MS/s** | **~330 MS/s** | RGB→YIQ + **I/Q QAM** encode/decode | Sustained sample rate on single-threaded DSP hot path |
 | DSP numerical fidelity | **<0.5% NRMSE** | **<0.01% NRMSE** | ≥**13,000** randomized + edge vectors | Neon↔ref equivalence & encode→decode round-trips (`test_dsp`) |
 | Golden image regression | 100% match | 56/56 scenes match | `test_golden` (96×72, 24 frames) | Deterministic headless pixel regression across full scene roster |
@@ -23,7 +23,7 @@ into Unicode half-blocks; high-resolution captures use the headless framebuffer 
 
 | kernel | NEON | C reference | speedup | notes |
 |--------|-----:|------------:|--------:|-------|
-| `mat4_mul` (4×4×4×4) | ~640 Mops/s | ~92 Mops/s | **~6.7×** | Rasterizer / N-body per-vertex win; core SIMD speedup |
+| `mat4_mul` (4×4 × 4×4) | See paired run | See paired run | Measured per host | 256 distinct pairs across five alternating trials |
 | `fm_sin4` (sin approx) | ~2990 Mops/s | ~500 Mops/s | **~6.0×** | libm is the C baseline here |
 | `fm_exp4` (exp approx) | ~2470 Mops/s | ~585 Mops/s | **~4.2×** | |
 | `fm_log4` (log approx) | ~1980 Mops/s | ~470 Mops/s | **~4.2×** | |
@@ -64,8 +64,7 @@ For scale, at 1440p (3.69 million pixels):
 
 ## Reading these honestly
 
-- **Compute-bound kernels** (including `mat4_mul`) show multi-× wins; the
-  documented rasterizer transform speedup is the **~4–7×** `mat4_mul` result.
+- The previous matrix speedup used a direct-writing reference and repeatedly multiplied one hot pair. It is not a valid baseline for the current alias-safe implementation. `make bench-mat4` uses 256 distinct deterministic input pairs, five alternating-order trials with an identical warmup, per-iteration output compiler barriers, and untimed full-output comparison. Rates count complete matrix products, not floating-point operations. Report the median from the same hardware/compiler run; do not extrapolate kernel throughput to frame rate.
 - **Memory-bound color conversion** ties asm and auto-vec C. Guaranteed LD3/ST3
   layout still matters for the CRT chain, but it is not marketed as a multi-× win.
 - Multi-× wins are concentrated in compute-bound kernels. Frame rendering scales linearly with framebuffer pixel count; interactive terminal rendering runs at sub-millisecond times, while 1440p offline captures take ~170 ms single-threaded.
