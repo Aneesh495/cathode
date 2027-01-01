@@ -32,35 +32,16 @@ static f32 sample_height(f32 x, f32 z, f32 rough){
     return (r*1.6f + hills*0.6f) * rough;
 }
 
-typedef struct {
-    f32 *heights;
-    f32 offset,rough;
-} HeightJob;
-
-/* Noise tables are read-only; each worker owns complete source rows. Both
- * the caller and workers execute this exact sampling arithmetic. */
-/* Keep a single compiled per-row arithmetic path under -ffast-math.
- * Inlining a whole serial range permits different induction/FMA
- * transformations from a dynamically partitioned worker range. */
-static __attribute__((noinline)) void sample_row(const HeightJob *job,i32 j) {
-    for(int i=0;i<GRID;++i) {
-        f32 wx=(f32)i*0.18f;
-        f32 wz=(f32)j*0.18f+job->offset;
-        job->heights[j*GRID+i]=sample_height(wx,wz,job->rough);
-    }
-}
-static void sample_rows(void *user,i32 first,i32 last) {
-    const HeightJob *job=user;
-    for(i32 j=first;j<last;++j)sample_row(job,j);
-}
-
 static void rebuild(TerrainState*s){
     if(!s->h)return;
-    HeightJob job={s->h,s->t*s->speed,s->rough};
-    if(s->parallel)tp_run_bands(s->pool,GRID,sample_rows,&job);
-    else sample_rows(&job,0,GRID);
-    /* Join sampling before rebuilding attributes and accumulating normals in
-     * the original triangle order. Keep the previous mesh on failed rebuild. */
+    /* domain offset scrolls forward with time to fake infinite flight */
+    f32 off = s->t * s->speed;
+    for (int j=0;j<GRID;++j)
+        for (int i=0;i<GRID;++i){
+            f32 wx=(f32)i*0.18f;
+            f32 wz=(f32)j*0.18f + off;
+            s->h[j*GRID+i]=sample_height(wx,wz,s->rough);
+        }
     if(s->mesh && mesh_update_heightfield(s->mesh,s->h,GRID,GRID,18.0f,2.2f))return;
     Mesh *next=mesh_from_heightfield(s->h, GRID, GRID, 18.0f, 2.2f);
     if(next){mesh_free(s->mesh);s->mesh=next;}
@@ -110,7 +91,7 @@ static void te_key(Scene*sc,int key){
     if(key==KEY_ENTER) {
         if(s->parallel) s->parallel=0;
         else { if(!s->pool) s->pool=tp_create(4); s->parallel=s->pool && tp_threads(s->pool)>1; }
-        sc->description=s->parallel?"Flight over an infinite fractal landscape (row bands active; parallel height sampling; Enter: serial)":
+        sc->description=s->parallel?"Flight over an infinite fractal landscape (row bands active; Enter: serial)":
                                     "Flight over an infinite fractal landscape (Enter: row bands)";
     } else if(key==KEY_PLUS)s->speed*=1.3f; else if(key==KEY_MINUS)s->speed/=1.3f;
     else if(key==KEY_UP)s->alt+=0.5f; else if(key==KEY_DOWN)s->alt-=0.5f;

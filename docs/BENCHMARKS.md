@@ -220,11 +220,11 @@ A separate native matched test compares complete geometry of fresh versus
 reused builds at changing heights, verifies both buffer addresses, and
 times construction plus teardown against the in-place update.
 
-When the existing Enter row-band mode is enabled, the persistent pool also
-samples independent heightfield rows. Noise lookup tables are immutable.
-The join precedes the shared attribute update and normal accumulation;
-no worker races on normals. The default serial sampling/raster path
-remains unchanged in output and uses in-place mesh updates as well.
+The terrain continues to use the original serial sampling arithmetic in
+both display modes. A parallel row-sampling experiment changed exact frame
+values under optimized floating-point compilation; isolating the compiled
+row kernel also changed the existing terrain golden. Neither change is
+enabled: immutable noise tables alone do not establish bitwise equivalence.
 The actual scene test compares RGB and depth across changing time, speed,
 roughness, altitude, tiny views and reinitialization. Its warmed timing
 includes complete scene update and render phases with alternating order,
