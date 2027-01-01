@@ -384,3 +384,13 @@ The corrected `cells` scene is the sole changed golden in the native
 96x72, 24-frame scene suite. The candidate hash is 17959525937795448118
 (previous 12487226619458998391); the other 55 baseline hashes stay
 unchanged. The native CI captures the affected scene for inspection.
+
+### Shared cellular query
+
+The cells scene consumes both F1 and F2-F1 for each pixel. The paired
+sample API obtains them from one traversal rather than recomputing the
+same feature set twice. Existing scalar wrappers remain available.
+The native test compares both outputs exactly on 32,768 fixed queries,
+checks matching aggregate checksums, and reports five alternating-order
+CPU-time samples per path (median reported; no timing threshold).
+The geometric search and rendering semantics are unchanged by this API.

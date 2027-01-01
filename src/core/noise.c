@@ -450,6 +450,11 @@ static void worley_dist(f32 x, f32 y, f32 *out_f1, f32 *out_f2) {
     *out_f1 = f1; *out_f2 = f2;
 }
 
+Worley2Sample worley2_sample(f32 x, f32 y) {
+    f32 f1, f2; worley_dist(x, y, &f1, &f2);
+    return (Worley2Sample){.f1=f1,.f2_minus_f1=f2-f1};
+}
+
 f32 worley2(f32 x, f32 y) {
     f32 f1, f2; worley_dist(x, y, &f1, &f2);
     return f1;                 /* distance to nearest feature point */

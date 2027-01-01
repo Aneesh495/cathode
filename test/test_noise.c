@@ -13,6 +13,7 @@
 #include <float.h>
 #include <string.h>
 #include <stdlib.h>
+#include <time.h>
 
 static int failures = 0;
 static int checks   = 0;
@@ -59,6 +60,26 @@ static void exhaustive_cellular(f32 x,f32 y,double *f1,double *gap) {
     }
     qsort(distances,49,sizeof(double),distance_order);
     *f1=distances[0];*gap=distances[1]-distances[0];
+}
+
+/* Same coordinates, same outputs, one traversal versus two public
+ * requests. Timing is reported as a native experiment, not a pass gate. */
+static double timed_cellular(int paired, double *checksum) {
+    volatile double sum=0.0;
+    const clock_t start=clock();
+    for(int i=0;i<32768;++i){
+        const f32 x=(f32)(i%128)*.137f-5.0f,y=(f32)(i/128)*.091f-7.0f;
+        f32 f1,gap;
+        if(paired){
+            const Worley2Sample v=worley2_sample(x,y);
+            f1=v.f1;gap=v.f2_minus_f1;
+        }else{
+            f1=worley2(x,y);gap=worley2_f2f1(x,y);
+        }
+        sum+=(double)f1+(double)gap;
+    }
+    *checksum=sum;
+    return (double)(clock()-start)/(double)CLOCKS_PER_SEC;
 }
 
 int main(void) {
@@ -320,6 +341,25 @@ int main(void) {
                nearest_misses,gap_misses,worst_f1,worst_gap);
         CHECK(exact_targets,"cellular outer-ring nearest and second-nearest fixtures","distance disagrees with exhaustive oracle");
         CHECK(nearest_misses==0&&gap_misses==0,"40000 cellular queries agree with exhaustive oracle","omitted candidate points");
+    }
+    {
+        int same=1;
+        for(int i=0;i<32768;++i){
+            const f32 x=(f32)(i%128)*.137f-5.0f,y=(f32)(i/128)*.091f-7.0f;
+            const Worley2Sample v=worley2_sample(x,y);
+            if(v.f1!=worley2(x,y)||v.f2_minus_f1!=worley2_f2f1(x,y))same=0;
+        }
+        double separate[5],paired[5],a,b;
+        for(int i=0;i<5;++i){
+            if(i%2){paired[i]=timed_cellular(1,&b);separate[i]=timed_cellular(0,&a);}
+            else{separate[i]=timed_cellular(0,&a);paired[i]=timed_cellular(1,&b);}
+            if(a!=b)same=0;
+        }
+        qsort(separate,5,sizeof(double),distance_order);
+        qsort(paired,5,sizeof(double),distance_order);
+        CHECK(same,"paired cellular distances match both wrappers on 32768 queries","paired API changed the result");
+        printf("       cellular matched 32768-query CPU medians: separate %.6f s, paired %.6f s, ratio %.3f\n",
+               separate[2],paired[2],paired[2]>0?separate[2]/paired[2]:0.0);
     }
     printf("\n%d checks, %d failures\n", checks, failures);
     if (failures == 0) printf("ALL PASS \xE2\x9C\x93\n");
