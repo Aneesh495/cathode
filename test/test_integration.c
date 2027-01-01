@@ -21,6 +21,10 @@
 #include "cathode/crt.h"
 #include "cathode/image.h"
 #include "cathode/wav.h"
+#include "cathode/raster.h"
+#include "cathode/tui.h"
+#include "threadpool.h"
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,9 +65,111 @@ static int run_scene(Scene *sc, CrtState *crt, Framebuffer *scene_fb,
     return ok;
 }
 
+
+/* Exercise the actual terrain scene's switch without relying on a screenshot
+ * or changing a golden. The camera and mesh remain frozen across the toggle. */
+static void check_terrain_row_bands(void) {
+    const i32 w=223,h=137;
+    Scene *sc=scene_terrain_create();
+    Framebuffer *serial=fb_create(w,h), *other=fb_create(w,h);
+    check("terrain banded scene allocated",sc && serial && other);
+    if(!sc || !serial || !other) {
+        if(sc&&sc->destroy)sc->destroy(sc);
+        if(serial)fb_destroy(serial);if(other)fb_destroy(other);
+        return;
+    }
+    const size_t pixels=(size_t)w*h;
+    sc->init(sc,w,h); sc->update(sc,0.0f,0.25f); sc->render(sc,serial);
+    sc->on_key(sc,KEY_ENTER);
+    check("terrain Enter selects row-band mode",strstr(sc->description,"row bands active")!=NULL);
+    sc->render(sc,other);
+    check("terrain banded frame matches serial RGB and depth",
+          !memcmp(serial->px,other->px,pixels*3*sizeof(f32)) &&
+          !memcmp(serial->depth,other->depth,pixels*sizeof(f32)));
+    sc->on_key(sc,KEY_ENTER);
+    check("terrain Enter returns to serial",strstr(sc->description,"row bands active")==NULL);
+    sc->render(sc,other);
+    check("terrain serial mode restored exactly",
+          !memcmp(serial->px,other->px,pixels*3*sizeof(f32)) &&
+          !memcmp(serial->depth,other->depth,pixels*sizeof(f32)));
+    sc->destroy(sc);fb_destroy(serial);fb_destroy(other);
+}
+
+static double mono_seconds(void) {
+    struct timespec ts;
+    if(clock_gettime(CLOCK_MONOTONIC,&ts))return 0;
+    return (double)ts.tv_sec+1e-9*(double)ts.tv_nsec;
+}
+static double median3(double a,double b,double c) {
+    if(a>b){double x=a;a=b;b=x;}
+    if(b>c){double x=b;b=c;c=x;}
+    return a>b?a:b;
+}
+
+/* Same native workload, same frozen camera, same exact output for each worker
+ * count. Include transform, clipping, allocations, and synchronization;
+ * exclude framebuffer initialization and persistent pool creation equally.
+ * Timing is diagnostic, never a portable performance pass/fail threshold. */
+static void measure_banded_raster(void) {
+    enum { N=96, W=480, H=360 };
+    f32 *height=malloc((size_t)N*N*sizeof(*height));
+    if(!height){check("raster timing fixture allocated",0);return;}
+    for(int y=0;y<N;++y)for(int x=0;x<N;++x)
+        height[y*N+x]=sinf(x*.19f)*cosf(y*.17f)*.3f;
+    Mesh *mesh=mesh_from_heightfield(height,N,N,18.0f,2.2f);
+    free(height);
+    Framebuffer *reference=fb_create(W,H), *frame=fb_create(W,H);
+    check("raster timing mesh and frames allocated",mesh && reference && frame);
+    if(!mesh||!reference||!frame) {
+        if(mesh)mesh_free(mesh);if(reference)fb_destroy(reference);if(frame)fb_destroy(frame);return;
+    }
+    RasterCtx ctx={0};
+    ctx.model=mat4_translate(v3(0,-1,0));
+    ctx.view=mat4_look_at(v3(0,3.5f,-6),v3(0,1.5f,2),v3(0,1,0));
+    ctx.proj=mat4_perspective(60*CT_DEG2RAD,(f32)W/H,.1f,80);
+    ctx.light_dir=v3_norm(v3(.4f,.55f,.3f));ctx.light_color=col3(1,.9f,.8f);
+    ctx.ambient=col3(.25f,.28f,.35f);ctx.cam_pos=v3(0,3.5f,-6);
+    ctx.specular=.15f;ctx.shininess=8;
+    fb_clear(reference,col3(0,0,0));fb_clear_depth(reference,1e30f);
+    raster_mesh(reference,mesh,&ctx);
+    const size_t pixels=(size_t)W*H;
+    size_t written=0;
+    for(size_t i=0;i<pixels;++i)if(reference->depth[i]<1e29f)++written;
+    check("raster timing reference writes visible depth",written>100);
+    double medians[3]={0};
+    int parity=1, executed=1;
+    const int workers[3]={1,2,4};
+    for(int k=0;k<3;++k) {
+        ThreadPool *pool=k?tp_create(workers[k]):NULL;
+        if(k&&(!pool||tp_threads(pool)!=workers[k]))executed=0;
+        double elapsed[3]={0};
+        for(int rep=-1;rep<3;++rep) {
+            fb_clear(frame,col3(0,0,0));fb_clear_depth(frame,1e30f);
+            const double start=mono_seconds();
+            u32 batches=0;
+            if(k)batches=raster_mesh_banded(frame,mesh,&ctx,pool);
+            else raster_mesh(frame,mesh,&ctx);
+            const double duration=mono_seconds()-start;
+            if(k&&batches==0)executed=0;
+            if(rep>=0)elapsed[rep]=duration;
+            if(memcmp(frame->px,reference->px,pixels*3*sizeof(f32)) ||
+               memcmp(frame->depth,reference->depth,pixels*sizeof(f32))) parity=0;
+        }
+        medians[k]=median3(elapsed[0],elapsed[1],elapsed[2]);
+        tp_destroy(pool);
+    }
+    check("all native timing repetitions are bit-identical",parity);
+    check("native 2/4-worker timing dispatched actual batches",executed);
+    printf("  raster timing: %u triangles, %zu visible pixels, 480x360, median of 3 ms: serial %.3f, 2 workers %.3f, 4 workers %.3f\n",
+           mesh->ntris,written,medians[0]*1000,medians[1]*1000,medians[2]*1000);
+    mesh_free(mesh);fb_destroy(reference);fb_destroy(frame);
+}
+
 int main(void) {
     printf("== CATHODE end-to-end integration test ==\n");
     scenes_register_all();
+    check_terrain_row_bands();
+    measure_banded_raster();
 
     const i32 W = 96, H = 72;
     int nsc = scene_count();
