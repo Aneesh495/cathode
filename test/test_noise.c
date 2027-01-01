@@ -227,6 +227,38 @@ int main(void) {
         }
         CHECK(neutral,"nonfinite gradient coordinates return neutral zero","nonfinite result was not zero");
     }
+    /* Independent unsigned lattice hash controls at represented integer
+     * coordinates. Distances computed independently in cell-local space. */
+    {
+        const f32 coords[]={0x1p31f,-0x1p31f,0x1p32f,0x1p80f,FLT_MAX,0x1p30f,-0x1p30f};
+        const int which[]={0,0,1,1,1,2,3};
+        const f32 expected[4][3]={
+            {0.980620980263f,0.264355670750f,0.173701138523f},
+            {-1.00000000000f,0.337576102573f,0.426413376194f},
+            {-0.00968956947327f,0.719518327402f,0.0933229209481f},
+            {-0.0290989875793f,0.395791033093f,0.118035509044f}
+        };
+        int hashes=1;
+        for(size_t i=0;i<sizeof(coords)/sizeof(coords[0]);++i){
+            int k=which[i];f32 x=coords[i];
+            if(fabsf(noise2(x,0)-expected[k][0])>1e-6f ||
+               fabsf(worley2(x,0)-expected[k][1])>1e-6f ||
+               fabsf(worley2_f2f1(x,0)-expected[k][2])>1e-6f)hashes=0;
+        }
+        CHECK(hashes,"hashed value/cellular lattice wraps modulo 2^32 without losing feature offsets","incorrect wrapped lattice");
+        CHECK(simplex2(0x1p31f,0)==0.0f&&simplex2(-FLT_MAX,FLT_MAX)==0.0f,
+              "simplex rejects unsupported skewed lattice coordinates","non-neutral extreme simplex");
+        const u32 invalid[]={0x7f800000u,0xff800000u,0x7fc00001u};
+        int neutral=1;
+        for(size_t i=0;i<sizeof(invalid)/sizeof(invalid[0]);++i){
+            f32 bad;memcpy(&bad,&invalid[i],sizeof(bad));
+            f32 v[]={noise2(bad,.25f),noise2(.25f,bad),simplex2(bad,.25f),
+                simplex2(.25f,bad),worley2(bad,.25f),worley2(.25f,bad),
+                worley2_f2f1(bad,.25f),worley2_f2f1(.25f,bad)};
+            for(size_t j=0;j<sizeof(v)/sizeof(v[0]);++j){u32 bits;memcpy(&bits,&v[j],sizeof(bits));if(bits!=0)neutral=0;}
+        }
+        CHECK(neutral,"nonfinite value/simplex/cellular inputs return neutral zero","nonfinite coordinate not rejected");
+    }
     printf("\n%d checks, %d failures\n", checks, failures);
     if (failures == 0) printf("ALL PASS \xE2\x9C\x93\n");
     return failures ? 1 : 0;
