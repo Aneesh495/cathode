@@ -45,11 +45,14 @@ typedef struct {
     void *tex_user;       /* passed to texfn */
 } RasterCtx;
 
-/* Procedural mesh generators (return heap meshes; free with mesh_free). */
+/* Procedural mesh generators return heap meshes or NULL for unrepresentable
+ * counts/allocation failure; free successful results with mesh_free. */
 Mesh *mesh_cube(f32 size);
 Mesh *mesh_sphere(f32 radius, int stacks, int slices);
 Mesh *mesh_torus(f32 R, f32 r, int nmaj, int nmin);
 Mesh *mesh_icosphere(f32 radius, int subdiv);
+/* h points to nx*ny readable samples; dimensions <2, null input or
+ * unrepresentable vertex/face counts return NULL without reading samples. */
 Mesh *mesh_from_heightfield(const f32 *h, int nx, int ny, f32 scale, f32 zscale);
 void  mesh_free(Mesh *m);
 /* Ignore out-of-range faces while accumulating normals over valid geometry. */

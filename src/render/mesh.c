@@ -4,13 +4,18 @@
 #include "cathode/raster.h"
 #include "cathode/noise.h"
 #include <stdlib.h>
+#include <stdint.h>
 #include <math.h>
 #include <string.h>
 
 static Mesh *mesh_alloc(u32 nverts, u32 ntris) {
+    if(!nverts||!ntris|| (u64)nverts>SIZE_MAX/sizeof(Vertex) ||
+       (u64)ntris>SIZE_MAX/sizeof(Tri)) return NULL;
     Mesh *m = (Mesh *)calloc(1, sizeof(Mesh));
+    if(!m)return NULL;
     m->verts = (Vertex *)calloc(nverts, sizeof(Vertex));
     m->tris  = (Tri *)calloc(ntris, sizeof(Tri));
+    if(!m->verts||!m->tris) { mesh_free(m);return NULL; }
     m->nverts = nverts; m->ntris = ntris;
     return m;
 }
@@ -53,6 +58,7 @@ static Color3 palette(f32 t) { /* pleasant hue ramp for default vertex colors */
 
 Mesh *mesh_cube(f32 s) {
     Mesh *m = mesh_alloc(24, 12);
+    if(!m)return NULL;
     /* 6 faces, 4 verts each, so per-face normals are crisp */
     Vec3 n[6] = { v3(0,0,1), v3(0,0,-1), v3(1,0,0), v3(-1,0,0), v3(0,1,0), v3(0,-1,0) };
     Vec3 fc[6][4] = {
@@ -81,9 +87,11 @@ Mesh *mesh_cube(f32 s) {
 
 Mesh *mesh_sphere(f32 radius, int stacks, int slices) {
     if (stacks<2) stacks=2; if (slices<3) slices=3;
-    u32 nv = (u32)(stacks+1)*(slices+1);
-    u32 nt = (u32)stacks*slices*2;
-    Mesh *m = mesh_alloc(nv, nt);
+    u64 nv = ((u64)stacks+1)*((u64)slices+1);
+    u64 nt = (u64)stacks*slices*2;
+    if(nv>UINT32_MAX||nt>UINT32_MAX)return NULL;
+    Mesh *m = mesh_alloc((u32)nv,(u32)nt);
+    if(!m)return NULL;
     u32 v=0;
     for (int i=0;i<=stacks;++i){
         f32 phi = CT_PI * (f32)i/stacks;         /* 0..pi */
@@ -111,9 +119,11 @@ Mesh *mesh_sphere(f32 radius, int stacks, int slices) {
 
 Mesh *mesh_torus(f32 R, f32 r, int nmaj, int nmin) {
     if (nmaj<3) nmaj=3; if (nmin<3) nmin=3;
-    u32 nv=(u32)(nmaj+1)*(nmin+1);
-    u32 nt=(u32)nmaj*nmin*2;
-    Mesh *m=mesh_alloc(nv,nt);
+    u64 nv=((u64)nmaj+1)*((u64)nmin+1);
+    u64 nt=(u64)nmaj*nmin*2;
+    if(nv>UINT32_MAX||nt>UINT32_MAX)return NULL;
+    Mesh *m=mesh_alloc((u32)nv,(u32)nt);
+    if(!m)return NULL;
     u32 v=0;
     for (int i=0;i<=nmaj;++i){
         f32 u=CT_TAU*(f32)i/nmaj; f32 cu=cosf(u),su=sinf(u);
@@ -152,11 +162,18 @@ Mesh *mesh_icosphere(f32 radius, int subdiv) {
         {4,9,5},{2,4,11},{6,2,10},{8,6,7},{9,8,1}
     };
     /* working arrays; grow generously */
-    u32 cap_v = 12; u32 cap_t = 20;
-    for (int s=0;s<subdiv;++s){ cap_t*=4; cap_v = cap_v + cap_t/2; }
+    u64 cap_v = 12,cap_t=20;
+    for (int s=0;s<subdiv;++s){
+        if(cap_t>UINT32_MAX/4u)return NULL;
+        cap_t*=4;
+        cap_v+=cap_t/2;
+        if(cap_v>UINT32_MAX-64u)return NULL;
+    }
     cap_v += 64;
-    Vec3 *pos=malloc(sizeof(Vec3)*cap_v);
-    u32 (*tri)[3]=malloc(sizeof(u32)*3*cap_t*2);
+    if(cap_v>SIZE_MAX/sizeof(Vec3)||cap_t>SIZE_MAX/(3*sizeof(u32)))return NULL;
+    Vec3 *pos=malloc(sizeof(Vec3)*(size_t)cap_v);
+    u32 (*tri)[3]=malloc(sizeof(*tri)*20);
+    if(!pos||!tri){free(pos);free(tri);return NULL;}
     u32 nv=12,nt=20;
     for (int i=0;i<12;++i) pos[i]=v3_norm(base[i]);
     for (int i=0;i<20;++i){tri[i][0]=baseidx[i][0];tri[i][1]=baseidx[i][1];tri[i][2]=baseidx[i][2];}
@@ -167,6 +184,7 @@ Mesh *mesh_icosphere(f32 radius, int subdiv) {
         u32 nnt=0;
         /* edge->midpoint memo */
         typedef struct{u32 a,b,m;} Edge; Edge *edges=malloc(sizeof(Edge)*nt*3); u32 ne=0;
+        if(!ntri||!edges){free(ntri);free(edges);free(pos);free(tri);return NULL;}
         for (u32 f=0; f<nt; ++f){
             u32 v0=tri[f][0],v1=tri[f][1],v2=tri[f][2];
             u32 mids[3]; u32 pair[3][2]={{v0,v1},{v1,v2},{v2,v0}};
@@ -188,6 +206,7 @@ Mesh *mesh_icosphere(f32 radius, int subdiv) {
         free(edges); free(tri); tri=ntri; nt=nnt;
     }
     Mesh *m=mesh_alloc(nv,nt);
+    if(!m){free(pos);free(tri);return NULL;}
     for (u32 i=0;i<nv;++i){
         m->verts[i].pos=v3_scale(pos[i],radius);
         m->verts[i].normal=pos[i];
@@ -201,11 +220,15 @@ Mesh *mesh_icosphere(f32 radius, int subdiv) {
 }
 
 Mesh *mesh_from_heightfield(const f32 *hgt, int nx, int ny, f32 scale, f32 zscale) {
-    if (nx<2) nx=2; if (ny<2) ny=2;
-    u32 nv=(u32)nx*ny, nt=(u32)(nx-1)*(ny-1)*2;
-    Mesh *m=mesh_alloc(nv,nt);
+    /* The caller owns exactly nx*ny readable samples; changing dimensions
+     * would silently invent rows or columns past the declared span. */
+    if(!hgt||nx<2||ny<2)return NULL;
+    const u64 nv=(u64)nx*ny,nt=(u64)(nx-1)*(ny-1)*2;
+    if(nv>UINT32_MAX||nt>UINT32_MAX||nv>SIZE_MAX/sizeof(f32))return NULL;
+    Mesh *m=mesh_alloc((u32)nv,(u32)nt);
+    if(!m)return NULL;
     for (int j=0;j<ny;++j)for(int i=0;i<nx;++i){
-        f32 hh=hgt[j*nx+i];
+        f32 hh=hgt[(size_t)j*(size_t)nx+(size_t)i];
         f32 wx=((f32)i/(nx-1)-0.5f)*scale;
         f32 wz=((f32)j/(ny-1)-0.5f)*scale;
         u32 idx=(u32)j*nx+i;

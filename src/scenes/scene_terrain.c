@@ -33,6 +33,7 @@ static f32 sample_height(f32 x, f32 z, f32 rough){
 }
 
 static void rebuild(TerrainState*s){
+    if(!s->h)return;
     /* domain offset scrolls forward with time to fake infinite flight */
     f32 off = s->t * s->speed;
     for (int j=0;j<GRID;++j)
@@ -41,8 +42,8 @@ static void rebuild(TerrainState*s){
             f32 wz=(f32)j*0.18f + off;
             s->h[j*GRID+i]=sample_height(wx,wz,s->rough);
         }
-    if (s->mesh) mesh_free(s->mesh);
-    s->mesh = mesh_from_heightfield(s->h, GRID, GRID, 18.0f, 2.2f);
+    Mesh *next=mesh_from_heightfield(s->h, GRID, GRID, 18.0f, 2.2f);
+    if(next){mesh_free(s->mesh);s->mesh=next;}
 }
 
 static void te_init(Scene*sc,i32 w,i32 h){
