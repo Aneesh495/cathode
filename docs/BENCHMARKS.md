@@ -249,7 +249,7 @@ are not a claim about active-flight or full-frame speedup.
 
 The interactive terrain starts in the original serial renderer. Enter
 switches between serial and row workers; uppercase P selects the shared
-vertex-cache backend or switches it back to the row scan. Lowercase p
+vertex-cache backend, then the dense parallel vertex table, then the row scan. Lowercase p
 and arrows remain global scene navigation. U/D adjust altitude, F
 toggles roughness and +/- adjust flight speed, leaving Tab exclusively
 for the CRT preset. Reset restores the original flight parameters and
@@ -257,32 +257,62 @@ serial rendering. The HUD reports observed dispatch (including
 no-batch or allocation fallback states), not just the requested mode.
 
 The native integration test compares the real scene at 480×360 in
-serial, four-worker scan and cache modes. All three receive identical
+serial, four-worker scan, cache and dense table modes. All four receive identical
 changing times and controls and the order rotates over three measured
 repetitions after one warmup. It compares full RGB and depth, checks
-that the cache actually ran with 9,216 transforms instead of 54,150,
+that the cache and dense table each actually run 9,216 transforms instead of 54,150,
 and repeats at a tiny viewport and after reset. Timing includes the
 actual scene's profiling, geometry update and render, not terminal
 emulator I/O. The independent pseudo-terminal test drives the built
 interactive executable and observes these controls and HUD changes.
 No mode earns a machine-independent speedup claim; serial remains
-the default, with the other two explicitly selectable.
+the default, with three other modes explicitly selectable.
 
 ### Persistent raster scratch
 
 The row-worker scene owns one optional scratch workspace. The projected-face
 buffer grows only up to the established 1,024-face batch bound, and the
-optional direct-mapped vertex cache has 1,024 entries. Each dispatch clears
+optional direct-mapped vertex cache has 1,024 entries; the dense table is
+bounded to 16,384 transformed vertices. Each dispatch clears
 vertex keys before preparing any face; sharing lifetime does not allow
 reuse of transformed attributes across meshes, model/view/projection changes
 or frames. All workers join before scratch reuse. Failed face-buffer growth
 falls back to the serial renderer without discarding the old allocation;
-failed vertex-cache allocation retains the uncached path. The legacy one-shot
+failed vertex-table allocation falls back to the requested bounded cache or
+uncached parallel preparation. Failed cache allocation retains the uncached path. The legacy one-shot
 API remains valid. The native integration counts actual successful scratch
 buffer allocations over a warmup and three changing frames, and the unit
 suite compares serial RGB/depth after growing the buffer, changing mesh
 attributes and switching wireframe off and on. Reuse removes allocations,
 not triangle preparation work, and no universal elapsed-time gain is implied.
+
+### Dense geometry preparation
+
+For a mesh with V reported vertices and F source faces, the optional
+dense table is eligible only when 0 < V <= 16,384 and V <= 3F. This
+bounds memory to 16,384 * sizeof(VOut) plus the existing face scratch
+and avoids transforming more vertices than all possible face references.
+Each worker owns a disjoint vertex range, then the pool joins before
+face workers read the immutable table. Every valid face reads three
+indexed entries; invalid indices are rejected before access. Vertex
+transforms are counted for all V entries, including any unused ones.
+Face preparation and stable compaction use the original 1,024-face
+batches, so clipping, depth ties and triangle emission remain ordered
+across worker scheduling and batch boundaries. Texture and wireframe
+callbacks continue to take the serial path.
+
+The dense transform phase performs O(V) work; face preparation still
+performs O(F) index accesses and bounded homogeneous clipping.
+This does not reduce pixel shading or the number of draw barriers.
+The integration fixture verifies 9,216 transforms, 54,150 face
+references, 18 parallel preparation batches and zero new allocations
+after warmup across actual changing terrain. In one native run, the
+median total frame times were 15.894 ms serial, 14.008 ms scan,
+9.323 ms direct-map cache and 9.855 ms dense table. The dense table
+is not consistently faster than the direct-map cache in these short
+measurements. Both remain selectable, and default behavior is unchanged.
+Unit controls cover the exact capacity boundary, oversized/sparse fallback,
+and full RGB/depth equality across invalid, clipped and equal-depth faces.
 
 ## Gradient lattice coordinate bounds
 
