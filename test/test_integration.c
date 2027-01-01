@@ -138,9 +138,9 @@ static void measure_banded_raster(void) {
     check("raster timing reference writes visible depth",written>100);
     /* Match each optimization independently with the same scan baseline,
      * actual band geometry and exact output. Reverse each trial's order. */
-    enum { MODES=7 };
-    const unsigned options[MODES]={0,0,RASTER_BAND_INDEX,RASTER_BAND_VERTEX_CACHE,
-                                     0,RASTER_BAND_INDEX,RASTER_BAND_VERTEX_CACHE};
+    enum { MODES=9 };
+    const unsigned options[MODES]={0,0,RASTER_BAND_INDEX,RASTER_BAND_VERTEX_CACHE,RASTER_BAND_PARALLEL_PREPARE,
+                                     0,RASTER_BAND_INDEX,RASTER_BAND_VERTEX_CACHE,RASTER_BAND_PARALLEL_PREPARE};
     double elapsed[MODES][3]={{0}};
     double medians[MODES]={0};
     int parity=1, executed=1, stable=1;
@@ -154,7 +154,7 @@ static void measure_banded_raster(void) {
             RasterBandProfile profile={0};
             const double start=mono_seconds();
             u32 batches=0;
-            if(k)batches=raster_mesh_banded_profiled(frame,mesh,&ctx,pools[(k-1)/3],options[k],&profile);
+            if(k)batches=raster_mesh_banded_profiled(frame,mesh,&ctx,pools[(k-1)/4],options[k],&profile);
             else raster_mesh(frame,mesh,&ctx);
             const double duration=mono_seconds()-start;
             if(k&&batches==0)executed=0;
@@ -166,7 +166,8 @@ static void measure_banded_raster(void) {
                     profile.scan_batches!=profiles[k].scan_batches ||
                     profile.vertex_transforms!=profiles[k].vertex_transforms ||
                     profile.vertex_cache_hits!=profiles[k].vertex_cache_hits ||
-                    profile.vertex_cache_active!=profiles[k].vertex_cache_active)stable=0;
+                    profile.vertex_cache_active!=profiles[k].vertex_cache_active ||
+                    profile.parallel_prepare_batches!=profiles[k].parallel_prepare_batches)stable=0;
             if(memcmp(frame->px,reference->px,pixels*3*sizeof(f32)) ||
                memcmp(frame->depth,reference->depth,pixels*sizeof(f32))) parity=0;
         }
@@ -176,27 +177,36 @@ static void measure_banded_raster(void) {
     check("all native timing repetitions are bit-identical",parity);
     check("native 2/4-worker timing dispatched actual batches",executed);
     check("terrain candidate counts stable and reduced by indexing",stable &&
-          profiles[2].indexed_batches>0 && profiles[5].indexed_batches>0 &&
+          profiles[2].indexed_batches>0 && profiles[6].indexed_batches>0 &&
           profiles[2].scan_candidate_visits==profiles[1].candidate_visits &&
-          profiles[5].scan_candidate_visits==profiles[4].candidate_visits &&
+          profiles[6].scan_candidate_visits==profiles[5].candidate_visits &&
           profiles[2].candidate_visits<profiles[1].candidate_visits &&
-          profiles[5].candidate_visits<profiles[4].candidate_visits);
+          profiles[6].candidate_visits<profiles[5].candidate_visits);
     check("terrain shared vertex work reduced to exact distinct vertex count",stable &&
           profiles[1].vertex_transforms==(u64)mesh->ntris*3 &&
-          profiles[4].vertex_transforms==profiles[1].vertex_transforms &&
-          profiles[3].vertex_cache_active && profiles[6].vertex_cache_active &&
+          profiles[5].vertex_transforms==profiles[1].vertex_transforms &&
+          profiles[3].vertex_cache_active && profiles[7].vertex_cache_active &&
           profiles[3].vertex_transforms==mesh->nverts &&
-          profiles[6].vertex_transforms==mesh->nverts &&
+          profiles[7].vertex_transforms==mesh->nverts &&
           profiles[3].vertex_cache_hits+profiles[3].vertex_transforms==profiles[1].vertex_transforms &&
-          profiles[6].vertex_cache_hits+profiles[6].vertex_transforms==profiles[4].vertex_transforms &&
+          profiles[7].vertex_cache_hits+profiles[7].vertex_transforms==profiles[5].vertex_transforms &&
           profiles[3].candidate_visits==profiles[1].candidate_visits &&
-          profiles[6].candidate_visits==profiles[4].candidate_visits);
+          profiles[7].candidate_visits==profiles[5].candidate_visits);
+    check("parallel preparation executes every large batch with identical work and output",stable &&
+          profiles[4].parallel_prepare_batches==(mesh->ntris+1023)/1024 &&
+          profiles[8].parallel_prepare_batches==profiles[4].parallel_prepare_batches &&
+          profiles[4].vertex_transforms==profiles[1].vertex_transforms &&
+          profiles[8].vertex_transforms==profiles[5].vertex_transforms &&
+          profiles[4].candidate_visits==profiles[1].candidate_visits &&
+          profiles[8].candidate_visits==profiles[5].candidate_visits);
+    printf("  parallel face preparation: %u batches, 2 workers %.3f ms, 4 workers %.3f ms\n",
+           profiles[4].parallel_prepare_batches,medians[4]*1000,medians[8]*1000);
     printf("  raster timing: %u triangles, %zu visible pixels, 480x360, median of 3 ms: serial %.3f, 2 scan %.3f, 2 indexed %.3f, 2 cached %.3f, 4 scan %.3f, 4 indexed %.3f, 4 cached %.3f\n",
            mesh->ntris,written,medians[0]*1000,medians[1]*1000,medians[2]*1000,medians[3]*1000,
-           medians[4]*1000,medians[5]*1000,medians[6]*1000);
+           medians[5]*1000,medians[6]*1000,medians[7]*1000);
     printf("  candidate visits: 2 scan %llu, indexed %llu; 4 scan %llu, indexed %llu\n",
         (unsigned long long)profiles[1].candidate_visits,(unsigned long long)profiles[2].candidate_visits,
-        (unsigned long long)profiles[4].candidate_visits,(unsigned long long)profiles[5].candidate_visits);
+        (unsigned long long)profiles[5].candidate_visits,(unsigned long long)profiles[6].candidate_visits);
     printf("  vertex transforms: scan %llu, cached %llu; cache hits %llu\n",
         (unsigned long long)profiles[1].vertex_transforms,(unsigned long long)profiles[3].vertex_transforms,
         (unsigned long long)profiles[3].vertex_cache_hits);

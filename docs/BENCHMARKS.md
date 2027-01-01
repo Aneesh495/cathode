@@ -176,3 +176,30 @@ workers. The same-process heightfield experiment separates this cache
 from the row index, verifies all outputs, and records actual transforms
 and hits as well as the matched wall-clock medians. Transform counts do
 not equal frame-rate gain. The serial default remains unchanged.
+
+
+## Parallel face preparation
+
+The optional parallel-preparation mode splits each source-face batch into
+disjoint ranges on the existing persistent pool. Workers transform and clip
+into preassigned source-index slots, reading only immutable geometry,
+matrices and framebuffer dimensions. Invalid indices and fully clipped faces
+have distinct sentinel states. After the first barrier, the caller compacts
+the surviving slots in increasing source order, then dispatches the original
+row-shading phase. The second barrier precedes buffer reuse. This is stable
+even for equal-depth triangles of different colors crossing batch boundaries.
+
+The existing 1,024-face buffer is reused; no per-worker face buffer is
+allocated. Preparation and compaction are O(F) for F source faces, with
+O(F/P) ideal balanced independent geometry work across P workers; compaction
+and scheduling remain serial costs. The extra barrier is avoided for batches
+under 128 faces. The invocation-wide direct-mapped vertex cache takes
+precedence when both flags are requested, avoiding data races and maintaining
+cache semantics. The independent row index can still be combined with either
+preparation strategy. Native controls compare full RGB/depth, exact valid
+transform counts, source batching, and observable serial texture callbacks.
+
+The matched heightfield timing includes both barriers and stable compaction;
+the reported preparation-batch count proves that the geometry workers were
+actually dispatched. Parallel preparation is opt-in; no universal speedup is
+assumed.
