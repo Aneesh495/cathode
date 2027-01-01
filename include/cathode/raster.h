@@ -58,6 +58,14 @@ void  mesh_compute_normals(Mesh *m);
 /* Draw a mesh into fb using ctx. Invalid face indices are ignored;
  * valid geometry is near-clipped before projection and depth-tested. */
 void  raster_mesh(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx);
+/* Optional persistent row-worker path. Returns the number of nonempty
+ * projected batches dispatched; zero means empty geometry or serial fallback.
+ * The caller owns and exclusively submits to the worker pool. Both ctx and m
+ * must remain immutable until return. Wireframe and texture callbacks are
+ * deliberately serial, as their call order may be observable. */
+struct ThreadPool;
+u32   raster_mesh_banded(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
+                          struct ThreadPool *pool);
 /* Draw a single triangle in homogeneous clip-space coordinates, near-clipped. */
 void  raster_triangle_clip(Framebuffer *fb, Vec4 a, Vec4 b, Vec4 c,
                            Color3 ca, Color3 cb, Color3 cc,

@@ -12,6 +12,7 @@
  * ========================================================================== */
 #include "cathode/raster.h"
 #include "cathode/simd.h"
+#include "threadpool.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -62,7 +63,8 @@ static inline f32 edge(f32 ax,f32 ay,f32 bx,f32 by,f32 cx,f32 cy){
 
 /* Rasterize one triangle already in screen space with clip.w kept for
  * perspective-correct interpolation. */
-static void fill_tri(Framebuffer *fb, VOut A, VOut B, VOut C, const RasterCtx *ctx) {
+static void fill_tri(Framebuffer *fb, VOut A, VOut B, VOut C, const RasterCtx *ctx,
+                     i32 y0, i32 y1) {
     /* screen coords (already viewport-mapped in .clip.x/.y; .z = ndc depth,
      * .w = clip w for perspective correction) */
     f32 ax=A.clip.x, ay=A.clip.y, bx=B.clip.x, by=B.clip.y, cx=C.clip.x, cy=C.clip.y;
@@ -79,6 +81,7 @@ static void fill_tri(Framebuffer *fb, VOut A, VOut B, VOut C, const RasterCtx *c
     int maxy=(int)ceilf (ct_maxf(ay,ct_maxf(by,cy)));
     if (minx<0) minx=0; if (miny<0) miny=0;
     if (maxx>fb->w-1) maxx=fb->w-1; if (maxy>fb->h-1) maxy=fb->h-1;
+    if (miny<y0) miny=y0; if (maxy>=y1) maxy=y1-1;
 
     f32 iwa=1.0f/A.clip.w, iwb=1.0f/B.clip.w, iwc=1.0f/C.clip.w;
 
@@ -226,20 +229,21 @@ static f32 clamp_ndc(f32 v) {
     return ct_maxf(-1.0f,ct_minf(1.0f,v));
 }
 
-static void project_and_draw(Framebuffer *fb, VOut tri[3], const RasterCtx *ctx,
-                             int wireframe) {
-    VOut a[CLIP_CAPACITY], b[CLIP_CAPACITY];
-    VOut *poly=a, *tmp=b;
+/* Project once into a caller-owned bounded polygon. Clipping and attribute
+ * interpolation are shared by the serial and row-band entry points. */
+static int project_polygon(const Framebuffer *fb, const VOut tri[3], VOut out[CLIP_CAPACITY]) {
+    VOut scratch[CLIP_CAPACITY];
+    VOut *poly=out, *tmp=scratch;
     int n=3;
     for(int k=0;k<3;++k) {
         Vec4 p=tri[k].clip;
         if(!finite_clip_scalar(p.x)||!finite_clip_scalar(p.y)||
-           !finite_clip_scalar(p.z)||!finite_clip_scalar(p.w)) return;
+           !finite_clip_scalar(p.z)||!finite_clip_scalar(p.w)) return 0;
         poly[k]=tri[k];
     }
     for(int plane=CLIP_POS_W;plane<=CLIP_TOP;++plane) {
         n=clip_plane(poly,n,tmp,(ClipPlane)plane);
-        if(n<3) return;
+        if(n<3) return 0;
         VOut *swap=poly; poly=tmp; tmp=swap;
     }
     for(int k=0;k<n;++k) {
@@ -253,6 +257,12 @@ static void project_and_draw(Framebuffer *fb, VOut tri[3], const RasterCtx *ctx,
         poly[k].clip.y=(1.0f-(ndcy*0.5f+0.5f))*fb->h;
         poly[k].clip.z=ndcz;
     }
+    if (poly!=out) memcpy(out,poly,(size_t)n*sizeof(*out));
+    return n;
+}
+
+static void draw_polygon(Framebuffer *fb, const VOut *poly, int n, const RasterCtx *ctx,
+                         int wireframe, i32 y0, i32 y1) {
     if(wireframe) {
         Color3 wc=col3(0.2f,1.0f,0.4f);
         for(int k=0;k<n;++k) {
@@ -261,7 +271,26 @@ static void project_and_draw(Framebuffer *fb, VOut tri[3], const RasterCtx *ctx,
                       (int)poly[j].clip.x,(int)poly[j].clip.y,wc);
         }
     } else {
-        for(int k=1;k+1<n;++k) fill_tri(fb,poly[0],poly[k],poly[k+1],ctx);
+        for(int k=1;k+1<n;++k) fill_tri(fb,poly[0],poly[k],poly[k+1],ctx,y0,y1);
+    }
+}
+
+static void project_and_draw(Framebuffer *fb, const VOut tri[3], const RasterCtx *ctx,
+                             int wireframe) {
+    VOut poly[CLIP_CAPACITY];
+    const int n=project_polygon(fb,tri,poly);
+    if(n>=3) draw_polygon(fb,poly,n,ctx,wireframe,0,fb->h);
+}
+
+static void transform_face(const Mesh *m, Tri face, const RasterCtx *ctx,
+                           const Mat4 *mvp, VOut out[3]) {
+    const Vertex *vv[3]={&m->verts[face.a],&m->verts[face.b],&m->verts[face.c]};
+    for (int k=0;k<3;++k) {
+        out[k].clip=mat4_point4(mvp,vv[k]->pos);
+        out[k].world_pos=mat4_point(&ctx->model,vv[k]->pos);
+        out[k].world_norm=v3_norm(mat4_dir(&ctx->model,vv[k]->normal));
+        out[k].color=vv[k]->color;
+        out[k].uv=vv[k]->uv;
     }
 }
 
@@ -275,20 +304,86 @@ void raster_mesh(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx) {
     for (u32 t=0;t<m->ntris;++t){
         Tri face=m->tris[t];
         if (!mesh_triangle_indices_valid(m,face)) continue;
-        u32 ia=face.a, ib=face.b, ic=face.c;
-        const Vertex *va=&m->verts[ia], *vb=&m->verts[ib], *vc=&m->verts[ic];
-
-        VOut O[3]; const Vertex *vv[3]={va,vb,vc};
-        for (int k=0;k<3;++k){
-            Vec4 clip = mat4_point4(&mvp, vv[k]->pos);
-            O[k].clip = clip;
-            O[k].world_pos = mat4_point(&ctx->model, vv[k]->pos);
-            O[k].world_norm = v3_norm(mat4_dir(&ctx->model, vv[k]->normal));
-            O[k].color = vv[k]->color;
-            O[k].uv = vv[k]->uv;
-        }
+        VOut O[3];
+        transform_face(m,face,ctx,&mvp,O);
         project_and_draw(fb,O,ctx,ctx->wireframe);
     }
+}
+
+
+/* Bounded source-face batches retain original order per output row. Each
+ * worker writes only its band's RGB/depth, so no lock or atomic pixel is
+ * needed and equal-depth first-wins ordering is identical to serial. */
+enum { RASTER_FACE_BATCH=1024 };
+typedef struct {
+    VOut vertices[CLIP_CAPACITY];
+    int n;
+    i32 miny,maxy;
+} ProjectedFace;
+
+typedef struct {
+    Framebuffer *fb;
+    const RasterCtx *ctx;
+    const ProjectedFace *faces;
+    u32 count;
+} BandJob;
+
+static void draw_band(void *user, i32 y0, i32 y1) {
+    const BandJob *job=user;
+    for(u32 i=0;i<job->count;++i) {
+        const ProjectedFace *f=&job->faces[i];
+        if(f->maxy<y0 || f->miny>=y1) continue;
+        draw_polygon(job->fb,f->vertices,f->n,job->ctx,0,y0,y1);
+    }
+}
+
+u32 raster_mesh_banded(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
+                       ThreadPool *pool) {
+    if (!fb || !m || !ctx || !m->verts || !m->tris || !m->ntris ||
+        fb->w<=0 || fb->h<=0) return 0;
+    /* Wireframe lines cross row boundaries, and texture callbacks may
+     * depend on traversal order or mutate caller state. Keep both serial. */
+    if (!pool || tp_threads(pool)<=1 || ctx->wireframe || ctx->texfn) {
+        raster_mesh(fb,m,ctx);
+        return 0;
+    }
+    const u32 cap=m->ntris<RASTER_FACE_BATCH?m->ntris:RASTER_FACE_BATCH;
+    ProjectedFace *faces=malloc((size_t)cap*sizeof(*faces));
+    if(!faces) { raster_mesh(fb,m,ctx); return 0; }
+    Mat4 mvp=mat4_mul(ctx->proj,mat4_mul(ctx->view,ctx->model));
+    u32 dispatched=0;
+    for(u32 start=0;start<m->ntris;) {
+        const u32 remain=m->ntris-start;
+        const u32 chunk=remain<cap?remain:cap;
+        u32 count=0;
+        for(u32 j=0;j<chunk;++j) {
+            const Tri face=m->tris[start+j];
+            if(!mesh_triangle_indices_valid(m,face)) continue;
+            VOut tri[3];
+            transform_face(m,face,ctx,&mvp,tri);
+            ProjectedFace *out=&faces[count];
+            const int n=project_polygon(fb,tri,out->vertices);
+            if(n<3) continue;
+            out->n=n;
+            f32 lo=out->vertices[0].clip.y, hi=lo;
+            for(int k=1;k<n;++k) {
+                lo=ct_minf(lo,out->vertices[k].clip.y);
+                hi=ct_maxf(hi,out->vertices[k].clip.y);
+            }
+            out->miny=(i32)floorf(lo); out->maxy=(i32)ceilf(hi);
+            ++count;
+        }
+        if(count) {
+            BandJob job={fb,ctx,faces,count};
+            /* Join before reusing the face buffer or accepting the next
+             * primitive batch. This also preserves global draw order. */
+            tp_run_bands(pool,fb->h,draw_band,&job);
+            ++dispatched;
+        }
+        start+=chunk;
+    }
+    free(faces);
+    return dispatched;
 }
 
 /* Draw a triangle given clip-space coords directly (used by tests). */
