@@ -12,6 +12,7 @@
 #include <math.h>
 #include <float.h>
 #include <string.h>
+#include <stdlib.h>
 
 static int failures = 0;
 static int checks   = 0;
@@ -26,6 +27,39 @@ static void fail(const char *name, const char *why) {
     printf("  FAIL %s: %s\n", name, why);
 }
 #define CHECK(cond, name, why) do { if (cond) ok(name); else fail(name, why); } while (0)
+
+/* Exhaustive oracle uses double local offsets and a sorted 7x7 set.
+ * It does not share the production neighborhood or reducer. */
+static u32 oracle_feature(u32 x, u32 y, u32 salt) {
+    u32 v=(u32)((u64)x*0x8DA6B343ULL) ^
+          (u32)((u64)y*0xD8163841ULL) ^
+          (u32)((u64)salt*0x2545F491ULL);
+    v=(u32)((u64)(v^(v>>15))*0x2C1B3C6DULL);
+    v=(u32)((u64)(v^(v>>12))*0x297A2D39ULL);
+    return (v^(v>>15))>>8;
+}
+static int distance_order(const void *a,const void *b) {
+    const double x=*(const double*)a,y=*(const double*)b;
+    return (x>y)-(x<y);
+}
+static u32 oracle_cell(double integer) {
+    double v=fmod(integer,4294967296.0);
+    if(v<0)v+=4294967296.0;
+    return (u32)v;
+}
+static void exhaustive_cellular(f32 x,f32 y,double *f1,double *gap) {
+    const double ix=floor((double)x), iy=floor((double)y);
+    const double xf=(double)x-ix,yf=(double)y-iy;
+    const u32 hx=oracle_cell(ix),hy=oracle_cell(iy);
+    double distances[49];int n=0;
+    for(int j=-3;j<=3;++j)for(int i=-3;i<=3;++i){
+        const double px=(double)i+oracle_feature(hx+(u32)i,hy+(u32)j,0x1234u)/16777216.0;
+        const double py=(double)j+oracle_feature(hx+(u32)i,hy+(u32)j,0x5678u)/16777216.0;
+        distances[n++]=hypot(px-xf,py-yf);
+    }
+    qsort(distances,49,sizeof(double),distance_order);
+    *f1=distances[0];*gap=distances[1]-distances[0];
+}
 
 int main(void) {
     printf("== CATHODE noise module tests ==\n");
@@ -258,6 +292,34 @@ int main(void) {
             for(size_t j=0;j<sizeof(v)/sizeof(v[0]);++j){u32 bits;memcpy(&bits,&v[j],sizeof(bits));if(bits!=0)neutral=0;}
         }
         CHECK(neutral,"nonfinite value/simplex/cellular inputs return neutral zero","nonfinite coordinate not rejected");
+    }
+    /* The second ring (offset +/-2) can win over all 3x3 points. */
+    {
+        const f32 targets[][2]={{3.125f,-8.0f},{-92.0f,-85.0f},{42.0f,-27.0f},{-3.0f,-14.0f},
+                                {0x1p31f,.375f},{-0x1p31f,-.25f},{FLT_MAX,-FLT_MAX},{65536.0f,.5f}};
+        int exact_targets=1, nearest_misses=0, gap_misses=0;
+        double worst_f1=0,worst_gap=0;
+        for(size_t i=0;i<sizeof(targets)/sizeof(targets[0]);++i){
+            const f32 x=targets[i][0],y=targets[i][1]; double f1,gap;
+            exhaustive_cellular(x,y,&f1,&gap);
+            const double e1=fabs(worley2(x,y)-f1),eg=fabs(worley2_f2f1(x,y)-gap);
+            printf("       cellular target (%g,%g): F1 %.9g / %.9g; gap %.9g / %.9g\n",
+                   x,y,worley2(x,y),f1,worley2_f2f1(x,y),gap);
+            if(e1>2e-5||eg>2e-5)exact_targets=0;
+        }
+        for(int y=-12;y<=12;++y)for(int x=-12;x<=12;++x)
+            for(int sy=0;sy<8;++sy)for(int sx=0;sx<8;++sx){
+                const f32 px=(f32)x+(f32)sx/8.0f,py=(f32)y+(f32)sy/8.0f;
+                double f1,gap;exhaustive_cellular(px,py,&f1,&gap);
+                const double e1=fabs(worley2(px,py)-f1),eg=fabs(worley2_f2f1(px,py)-gap);
+                if(e1>2e-5)nearest_misses++;
+                if(eg>2e-5)gap_misses++;
+                if(e1>worst_f1)worst_f1=e1;if(eg>worst_gap)worst_gap=eg;
+            }
+        printf("       40000 exhaustive cellular queries: nearest misses=%d gap misses=%d worst=(%.9g,%.9g)\n",
+               nearest_misses,gap_misses,worst_f1,worst_gap);
+        CHECK(exact_targets,"cellular outer-ring nearest and second-nearest fixtures","distance disagrees with exhaustive oracle");
+        CHECK(nearest_misses==0&&gap_misses==0,"40000 cellular queries agree with exhaustive oracle","omitted candidate points");
     }
     printf("\n%d checks, %d failures\n", checks, failures);
     if (failures == 0) printf("ALL PASS \xE2\x9C\x93\n");

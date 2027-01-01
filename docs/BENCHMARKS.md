@@ -351,3 +351,31 @@ representable. It is a bounded domain contract, not a claim of accurate
 high-coordinate simplex texture. Native sanitizer tests compare extreme
 hash lattice samples with independently computed values and check the
 nonfinite/unsupported cases.
+
+### Complete cellular feature neighborhood
+
+The lattice has one feature in each unit square. A sample inside its
+own cell is at most sqrt(2) from that cell's feature. Choose the adjacent
+cell across the closest vertical side: its feature is at most 1.5 away
+horizontally and 1 away vertically, hence its distance is at most
+sqrt(3.25), less than 2. These are two distinct features. Every cell
+outside the enclosing 5x5 neighborhood is at least 2 away in one axis.
+Therefore the first two distances are attained inside that neighborhood.
+This bound uses closed cell boundaries, so rounding a jittered feature
+to a cell boundary does not invalidate it.
+
+The implementation scans the original 3x3 set first. The minimum
+distance to its exterior is min(1+xf, 2-xf, 1+yf, 2-yf), for cell-local
+coordinates xf,yf. If the current second distance is safely below that
+bound, the outer ring cannot improve either statistic. Otherwise the
+16 outer cells are examined. The fixed upper bound is 25 feature
+evaluations; no unbounded neighborhood crawl or runtime-speed claim is
+needed. Existing coordinate arithmetic and modulo-2^32 hash semantics
+are preserved.
+
+An independent double-precision sorted 7x7 oracle checks 40,000 ordinary
+queries and concrete outer-neighbor counterexamples for both F1 and
+F2-F1, as well as large wrapped inputs. The tolerance accommodates
+rounding of the established single-precision feature positions.
+F2-F1 vanishes where two nearest features are equidistant, not at the
+feature centers in general.
