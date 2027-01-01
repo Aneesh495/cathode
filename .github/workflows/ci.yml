@@ -33,6 +33,21 @@ jobs:
         run: |
           build/bin/capture --gif demoscene 30 assets/ci-preview.gif 320 240
           test -s assets/ci-preview.gif
+      - name: Verify detached Apple Silicon preview package
+        run: |
+          python3 test/test_preview_package.py "$RUNNER_TEMP/cathode-macos-arm64-preview.tar.gz"
+          cd "$RUNNER_TEMP"
+          shasum -a 256 cathode-macos-arm64-preview.tar.gz > cathode-macos-arm64-preview.tar.gz.sha256
+          printf '%s\n' "$GITHUB_SHA" > cathode-macos-arm64-preview.commit
+      - name: Upload verified native preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: cathode-macos-arm64-preview
+          path: |
+            ${{ runner.temp }}/cathode-macos-arm64-preview.tar.gz
+            ${{ runner.temp }}/cathode-macos-arm64-preview.tar.gz.sha256
+            ${{ runner.temp }}/cathode-macos-arm64-preview.commit
+          if-no-files-found: error
       - name: Print failed raster assertions
         if: failure()
         run: |

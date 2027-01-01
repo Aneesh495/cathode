@@ -86,6 +86,7 @@ make            # build/bin/cathode + build/bin/capture
 make test-all   # C + Rust + C++ + golden + integration
 make bench      # NEON vs C + DSP throughput / NRMSE gates
 make capture    # PNG contact sheet
+make preview-package # verified detached Apple Silicon archive
 ```
 
 **Requirements.** AArch64 C toolchain (Apple clang), truecolor terminal with
