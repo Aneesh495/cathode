@@ -27,6 +27,8 @@ typedef enum {
 
 Tui  *tui_create(void);
 void  tui_destroy(Tui *t);
+/* Emit a final line through the same partial-write handling as the presenter. */
+void  tui_write_message(const char *message);
 void  tui_query_size(Tui *t, i32 *cols, i32 *rows);
 /* Framebuffer height should be 2x the rows you want (half-block). */
 void  tui_present(Tui *t, const Framebuffer *fb);

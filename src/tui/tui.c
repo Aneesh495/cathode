@@ -243,9 +243,9 @@ Tui *tui_create(void){
         raw.c_cc[VMIN]=0; raw.c_cc[VTIME]=0;
         tcsetattr(STDIN_FILENO,TCSANOW,&raw);
         t->raw_active=1;
-        /* non-blocking stdin */
-        int fl=fcntl(STDIN_FILENO,F_GETFL,0);
-        fcntl(STDIN_FILENO,F_SETFL,fl|O_NONBLOCK);
+        /* Noncanonical VMIN=VTIME=0 already makes terminal reads immediate.
+         * Do not mutate O_NONBLOCK on a descriptor that may be shared with
+         * stdout or the launching process. */
         /* alt screen + hide cursor + DISABLE AUTO-WRAP (?7l) + clear.
          * Auto-wrap off matters: we paint full-width rows, and with wrap on the
          * last column of the bottom row would scroll the whole screen up by one
@@ -264,6 +264,12 @@ void tui_destroy(Tui *t){
         if (t->raw_active) tcsetattr(STDIN_FILENO,TCSANOW,&t->saved);
     }
     free(t->shadow); free(t->out); free(t);
+}
+
+/* A launcher may itself supply nonblocking stdout. Use the presenter's
+ * partial-write/EAGAIN handling for the final line, even after teardown. */
+void tui_write_message(const char *message){
+    if(message)write_all(STDOUT_FILENO,message,strlen(message));
 }
 
 void tui_query_size(Tui *t, i32 *cols, i32 *rows){
