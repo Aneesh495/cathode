@@ -25,6 +25,12 @@ jobs:
           cargo --version
       - name: Build engine and capture tool
         run: make -j3 all
+      - name: Verify cellular distances and capture corrected scene
+        run: |
+          make build/bin/test_noise
+          build/bin/test_noise
+          build/bin/capture cells 24 assets/ci-cells.png 96 72
+          test -s assets/ci-cells.png
       - name: Run C, Rust, C++, golden, and integration tests
         run: make -j3 test-all
       - name: Measure matrix kernels on the same workload
@@ -60,4 +66,5 @@ jobs:
           path: |
             build/*.log
             assets/ci-preview.gif
+            assets/ci-cells.png
           if-no-files-found: warn

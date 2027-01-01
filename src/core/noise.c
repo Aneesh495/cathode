@@ -393,8 +393,9 @@ f32 ridged2(f32 x, f32 y, int octaves, f32 lac, f32 gain) {
 /* ==========================================================================
  * Worley / cellular noise.
  * Each integer lattice cell contains one jittered feature point. For a sample
- * point we scan the 3x3 neighborhood of cells, find the nearest (F1) and
- * second-nearest (F2) feature points, and return F1 or F2-F1. A cheap integer
+ * point we first scan the 3x3 neighborhood, then check the outer ring of
+ * a 5x5 neighborhood if it can contain a closer feature. We return F1 or
+ * F2-F1. A cheap integer
  * hash places the feature point deterministically inside its cell.
  * ========================================================================== */
 static inline u32 whash(u32 xi, u32 yi, u32 salt) {
@@ -417,8 +418,18 @@ static void worley_dist(f32 x, f32 y, f32 *out_f1, f32 *out_f2) {
     const int local=fabsf(x)>=65536.0f||fabsf(y)>=65536.0f;
     int xi=local?0:fastfloor(x),yi=local?0:fastfloor(y);
     f32 f1 = 1e30f, f2 = 1e30f;
-    for (int oy = -1; oy <= 1; ++oy)
-        for (int ox = -1; ox <= 1; ++ox) {
+    for (int radius = 1; radius <= 2; ++radius) {
+        if (radius == 2) {
+            /* Outside the inner square, the closest possible point lies
+             * on one of its four boundary sides. A conservative margin
+             * avoids pruning a tie through binary32 rounding. */
+            const f32 outside = fminf(fminf(1.0f + xf, 2.0f - xf),
+                                      fminf(1.0f + yf, 2.0f - yf));
+            if (f2 + 1e-5f < outside) break;
+        }
+        for (int oy = -radius; oy <= radius; ++oy)
+        for (int ox = -radius; ox <= radius; ++ox) {
+            if (radius == 2 && ox >= -1 && ox <= 1 && oy >= -1 && oy <= 1) continue;
             int cx = xi + ox, cy = yi + oy;
             /* feature point position within cell (cx,cy) */
             f32 dx,dy;
@@ -435,6 +446,7 @@ static void worley_dist(f32 x, f32 y, f32 *out_f1, f32 *out_f2) {
             if (d < f1) { f2 = f1; f1 = d; }
             else if (d < f2) { f2 = d; }
         }
+    }
     *out_f1 = f1; *out_f2 = f2;
 }
 
@@ -444,5 +456,5 @@ f32 worley2(f32 x, f32 y) {
 }
 f32 worley2_f2f1(f32 x, f32 y) {
     f32 f1, f2; worley_dist(x, y, &f1, &f2);
-    return f2 - f1;            /* ~0 at cell centers, ridges at cell borders */
+    return f2 - f1;            /* zero at equidistant Voronoi boundaries */
 }

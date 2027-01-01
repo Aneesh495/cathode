@@ -37,7 +37,8 @@ f32 ridged2(f32 x, f32 y, int octaves, f32 lac, f32 gain);
 /* Worley (cellular / Voronoi) noise. Scatters feature points on a jittered
  * integer lattice and returns distances to the nearest ones:
  *   worley2   -> F1 (distance to nearest feature point), ~[0,1.4]
- *   worley2_f2f1 -> F2 - F1 (ridge/edge value; ~0 mid-cell, peaks at borders)
+ *   worley2_f2f1 -> F2 - F1 (zero at Voronoi boundaries, grows inward)
+ * Searches an inner 3x3 and, when necessary, the enclosing 5x5 ring.
  * For large finite coordinates, distances are evaluated in cell-local space.
  * Great for cracked/scaly textures, cell membranes, caustics. */
 f32 worley2(f32 x, f32 y);
