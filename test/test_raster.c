@@ -2,6 +2,8 @@
 #include "cathode/raster.h"
 #include "cathode/framebuffer.h"
 #include "cathode/vec.h"
+#include "threadpool.h"
+#include <stdlib.h>
 #include <stdio.h>
 #include <math.h>
 #include <string.h>
@@ -11,6 +13,80 @@ static void ok(const char*n,int c){ checks++; if(c) printf("  ok   %s\n",n); els
 
 static int count_nonblack(Framebuffer*fb){ int n=0; for(int i=0;i<fb->w*fb->h;++i){ if(fb->px[i*3]+fb->px[i*3+1]+fb->px[i*3+2]>1e-4f) n++; } return n; }
 static int depth_written(Framebuffer*fb){ int n=0; for(int i=0;i<fb->w*fb->h;++i) if(fb->depth[i]<1e29f) n++; return n; }
+
+
+/* The optional weak import lets the same native acceptance runner distinguish
+ * an older serial-only build from a real banded implementation. */
+#if defined(__APPLE__)
+extern u32 raster_mesh_banded(Framebuffer *, const Mesh *, const RasterCtx *, ThreadPool *) __attribute__((weak_import));
+#else
+extern u32 raster_mesh_banded(Framebuffer *, const Mesh *, const RasterCtx *, ThreadPool *) __attribute__((weak));
+#endif
+
+static Color3 counted_tex(f32 u, f32 v, void *user) {
+    int *count=user; ++*count;
+    return col3(0.5f+0.0f*u,0.7f+0.0f*v,1.0f);
+}
+
+static void test_mesh_bands(const RasterCtx *camera) {
+    if (!raster_mesh_banded) {
+        ok("native banded mesh entry point available",0);
+        return;
+    }
+    enum { NW=65, NH=49, N=1300 };
+    Vertex verts[9]={0};
+    Vec3 positions[3]={v3(-1,-1,0),v3(1,-1,0),v3(0,1,0)};
+    for (int k=0;k<9;++k) {
+        verts[k].pos=positions[k%3];
+        verts[k].normal=v3(0,0,1);
+        verts[k].color=k<3?col3(1,0,0):(k<6?col3(0,0,1):col3(0,1,0));
+    }
+    /* Third face has non-unit clip w and crosses a side/near plane. */
+    verts[6].pos=v3(-7,-1,0);
+    verts[7].pos=v3(0.8f,-0.5f,3.95f);
+    verts[8].pos=v3(0.1f,1.2f,0);
+    Tri *faces=malloc(N*sizeof(*faces));
+    Framebuffer *serial=fb_create(NW,NH),*parallel=fb_create(NW,NH);
+    ok("band fixture allocated",faces && serial && parallel);
+    if(!faces||!serial||!parallel) {free(faces);fb_destroy(serial);fb_destroy(parallel);return;}
+    for (int k=0;k<N;++k) {
+        if(k==0) faces[k]=(Tri){0,1,2};
+        else if(k%11==0) faces[k]=(Tri){6,7,8};
+        else if(k%23==0) faces[k]=(Tri){0,1,99};
+        else faces[k]=(Tri){3,4,5};
+    }
+    Mesh m={verts,9,faces,N};
+    RasterCtx ctx=*camera;
+    ctx.model=mat4_identity();
+    ctx.view=mat4_look_at(v3(0,0,4),v3(0,0,0),v3(0,1,0));
+    ctx.proj=mat4_perspective(60*CT_DEG2RAD,(f32)NW/NH,0.1f,100.0f);
+    ctx.ambient=col3(1,1,1); ctx.light_color=col3(0,0,0); ctx.specular=0;
+    const size_t count=(size_t)NW*NH;
+    const int workers[3]={1,2,4};
+    for(int k=0;k<3;++k) {
+        ThreadPool *pool=tp_create(workers[k]);
+        ok("requested raster workers created",pool && tp_threads(pool)==workers[k]);
+        for(int mode=0;mode<3;++mode) {
+            int serial_samples=0, parallel_samples=0;
+            ctx.wireframe=mode==1;ctx.texfn=mode==2?counted_tex:NULL;
+            ctx.tex_user=&serial_samples;
+            fb_clear(serial,col3(0,0,0));fb_clear_depth(serial,1e30f);
+            raster_mesh(serial,&m,&ctx);
+            ctx.tex_user=&parallel_samples;
+            fb_clear(parallel,col3(0,0,0));fb_clear_depth(parallel,1e30f);
+            u32 batches=raster_mesh_banded(parallel,&m,&ctx,pool);
+            ok("banded mesh color/depth exactly matches serial",
+               !memcmp(serial->px,parallel->px,count*3*sizeof(f32)) &&
+               !memcmp(serial->depth,parallel->depth,count*sizeof(f32)));
+            ok("banded mesh dispatch or ordered serial fallback as specified",
+               mode==0 && workers[k]>1 ? batches>=2 && depth_written(serial)>0 : batches==0);
+            if(mode==2) ok("mutable texture callback preserves serial call count",
+                           serial_samples>0 && serial_samples==parallel_samples);
+        }
+        tp_destroy(pool);
+    }
+    free(faces);fb_destroy(serial);fb_destroy(parallel);
+}
 
 int main(void){
     printf("== CATHODE rasterizer ==\n");
@@ -237,6 +313,7 @@ int main(void){
     ok("nonfinite clip geometry rejected under fast-math",rejected);
     fb_destroy(clip_a); fb_destroy(clip_b);
 
+    test_mesh_bands(&ctx);
     mesh_free(cube);mesh_free(sph);mesh_free(tor);mesh_free(ico);
     fb_destroy(fb);fb_destroy(f2);fb_destroy(f3);
 
