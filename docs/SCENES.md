@@ -21,7 +21,7 @@ roster and backing language:
 | fluid | stable Navier-Stokes colored dye (grid, Stam) | C |
 | tunnel | classic demoscene tunnel | C |
 | plasma | multi-sine + fbm plasma | C |
-| terrain | flight over an infinite fractal landscape | C |
+| terrain | flight over an infinite fractal landscape; Enter toggles native ordered row bands | C |
 | mandelbrot | animated deep-zoom (double precision) | C |
 | life | Conway's Game of Life with phosphor heat-trails | C |
 | boids | Reynolds 3D flocking with heading-colored trails | C |
@@ -135,3 +135,10 @@ The app renders on the main thread today. For an expensive per-pixel scene, the
 `ThreadPool` (`src/app/threadpool.h`, `tp_run_bands`) splits a row range across
 cores; the SDF marcher's `sdf_render_band` is band-friendly. Wire a scene's
 `render` to `tp_run_bands` if it becomes the frame bottleneck.
+
+
+### Terrain raster mode
+
+Terrain defaults to the serial rasterizer (including the existing golden-frame path). Enter toggles a persistent four-worker row-band path and the terminal HUD identifies the active mode. The help overlay exposes the key. Allocation failure or fewer than two workers falls back to serial. The mesh projection/clipping is bounded to 1024 source faces per batch; original face order is maintained within each row and batches join before the next one. On the same frozen terrain frame, the integration test checks exact linear RGB/depth against serial before and after toggling. A separate 96x96 heightfield at 480x360 measures repeated native rendering with one, two and four workers, while checking every output byte. Timing includes setup for each draw and synchronization, excludes pool creation and framebuffer clears equally, and is diagnostic, not a portable speedup guarantee.
+
+The initial native Apple Silicon sample (18,050 triangles, 77,488 visible pixels) measured serial 8.362 ms, two workers 12.418 ms, and four workers 11.214 ms; all outputs were bit-identical. This workload did not benefit from the initial band scheduler. Row-band mode is therefore opt-in, not an automatic performance claim. Further work should reduce repeated per-band face visits and dispatch overhead before selecting a default.

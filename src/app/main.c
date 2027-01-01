@@ -253,8 +253,12 @@ int main(int argc, char **argv) {
 
         if (show_hud) {
             char stats[128];
-            snprintf(stats, sizeof(stats), "CRT:%s %dx%d x%d  term:%.1fms  (? help)",
-                     g_presets[preset_idx], fb_w, fb_h, (int)step, present_ms);
+            const char *rows_mode = "";
+            if (scene && scene->name && !strcmp(scene->name,"terrain"))
+                rows_mode = scene->description && strstr(scene->description,"row bands active")
+                    ? " rows:banded" : " rows:serial";
+            snprintf(stats, sizeof(stats), "CRT:%s %dx%d x%d  term:%.1fms%s  (? help)",
+                     g_presets[preset_idx], fb_w, fb_h, (int)step, present_ms, rows_mode);
             tui_hud(tui, scene ? scene->name : "?", fps, (i32)frame, stats);
         }
 
@@ -268,7 +272,8 @@ int main(int argc, char **argv) {
             i32 nl = 0;
             lines[nl++] = "Controls:  space=pause   n/p or arrows=scene   tab=cycle CRT";
             lines[nl++] = "           1-9=jump   +/-=scene param   h=HUD   r=reset   q=quit";
-            lines[nl++] = "";
+            lines[nl++] = scene && scene->name && !strcmp(scene->name,"terrain")
+                ? "Terrain: Enter toggles native row bands" : "";
             /* rows available for the list = terminal rows - borders/title/controls */
             i32 avail = rows - 8; if (avail < 4) avail = 4; if (avail > MAXL-4) avail = MAXL-4;
             i32 ncol = (nscenes + avail - 1) / avail; if (ncol < 1) ncol = 1;

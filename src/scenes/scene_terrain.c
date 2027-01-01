@@ -9,6 +9,7 @@
 #include "cathode/noise.h"
 #include "cathode/framebuffer.h"
 #include "cathode/vec.h"
+#include "threadpool.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -20,6 +21,8 @@ typedef struct {
     f32 *h;             /* GRID*GRID heights */
     i32 w,ht; f32 t;
     f32 speed, rough, alt;
+    ThreadPool *pool;
+    int parallel;
 } TerrainState;
 
 static f32 sample_height(f32 x, f32 z, f32 rough){
@@ -47,6 +50,7 @@ static void te_init(Scene*sc,i32 w,i32 h){
     s->speed=3.0f; s->rough=1.0f; s->alt=3.5f;
     s->h=malloc(sizeof(f32)*GRID*GRID);
     s->mesh=NULL;
+    s->pool=NULL; s->parallel=0;
     rebuild(s);
 }
 static void te_update(Scene*sc,f32 dt,f32 t){ (void)dt; TerrainState*s=sc->state; s->t=t; rebuild(s); }
@@ -72,23 +76,29 @@ static void te_render(Scene*sc, Framebuffer*fb){
     ctx.ambient=col3(0.25f,0.28f,0.35f);
     ctx.cam_pos=eye; ctx.specular=0.15f; ctx.shininess=8.0f; ctx.wireframe=0;
     ctx.model=mat4_translate(v3(0,-1.0f,0));
-    raster_mesh(fb, s->mesh, &ctx);
+    if(s->parallel) raster_mesh_banded(fb,s->mesh,&ctx,s->pool);
+    else raster_mesh(fb,s->mesh,&ctx);
     (void)sky;
 }
 static void te_key(Scene*sc,int key){
     TerrainState*s=sc->state;
-    if(key==KEY_PLUS)s->speed*=1.3f; else if(key==KEY_MINUS)s->speed/=1.3f;
+    if(key==KEY_ENTER) {
+        if(s->parallel) s->parallel=0;
+        else { if(!s->pool) s->pool=tp_create(4); s->parallel=s->pool && tp_threads(s->pool)>1; }
+        sc->description=s->parallel?"Flight over an infinite fractal landscape (row bands active; Enter: serial)":
+                                    "Flight over an infinite fractal landscape (Enter: row bands)";
+    } else if(key==KEY_PLUS)s->speed*=1.3f; else if(key==KEY_MINUS)s->speed/=1.3f;
     else if(key==KEY_UP)s->alt+=0.5f; else if(key==KEY_DOWN)s->alt-=0.5f;
     else if(key==KEY_TAB){ s->rough = s->rough>1.5f?1.0f:2.0f; }
     if(s->speed<0.3f)s->speed=0.3f; if(s->speed>15)s->speed=15;
     if(s->alt<1.5f)s->alt=1.5f; if(s->alt>10)s->alt=10;
 }
 static CrtConfig te_crt(Scene*sc){(void)sc;return crt_config_preset("broadcast");}
-static void te_destroy(Scene*sc){ if(sc){ TerrainState*s=sc->state; if(s->mesh)mesh_free(s->mesh); free(s->h); free(s); free(sc);} }
+static void te_destroy(Scene*sc){ if(sc){ TerrainState*s=sc->state; if(s->mesh)mesh_free(s->mesh); tp_destroy(s->pool); free(s->h); free(s); free(sc);} }
 
 Scene *scene_terrain_create(void){
     Scene*sc=calloc(1,sizeof(Scene));
-    sc->name="terrain"; sc->description="Flight over an infinite fractal landscape";
+    sc->name="terrain"; sc->description="Flight over an infinite fractal landscape (Enter: row bands)";
     sc->state=calloc(1,sizeof(TerrainState));
     sc->init=te_init;sc->update=te_update;sc->render=te_render;sc->on_key=te_key;
     sc->destroy=te_destroy;sc->preferred_crt=te_crt;
