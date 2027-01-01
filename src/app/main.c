@@ -9,14 +9,16 @@
  * Controls:
  *   space ......... pause/resume
  *   n / p, arrows . next / previous scene
- *   [ / ] ......... cycle CRT preset
+ *   tab ........... cycle CRT preset
  *   +/- ........... scene-specific (speed etc.), forwarded to scene
+ *   terrain ....... Enter=serial/bands, P=scan/cache, u/d=altitude, f=roughness
  *   1..8 .......... jump to scene N
  *   h ............. toggle HUD
  *   r ............. reset current scene
  *   q / ESC ....... quit
  * ========================================================================== */
 #include "cathode/scene.h"
+#include "cathode/terrain.h"
 #include "cathode/framebuffer.h"
 #include "cathode/crt.h"
 #include "cathode/tui.h"
@@ -44,7 +46,8 @@ int main(int argc, char **argv) {
             printf("  Launches the interactive demo (needs a truecolor terminal).\n");
             printf("  Optionally start on a named scene.\n\n");
             printf("controls: space=pause  n/p or arrows=scene  1-9=jump  tab=CRT preset\n");
-            printf("          +/-=scene param  h=HUD  ?=help overlay  r=reset  q=quit\n\n");
+            printf("          +/-=scene param  h=HUD  ?=help overlay  r=reset  q=quit\n");
+            printf("terrain:  Enter=serial/bands  P=scan/cache  u/d=altitude  f=roughness\n\n");
             printf("scenes (%d):\n ", nscenes);
             for (i32 s = 0; s < nscenes; ++s) {
                 printf(" %s", scene_name_at(s));
@@ -253,12 +256,10 @@ int main(int argc, char **argv) {
 
         if (show_hud) {
             char stats[128];
-            const char *rows_mode = "";
-            if (scene && scene->name && !strcmp(scene->name,"terrain"))
-                rows_mode = scene->description && strstr(scene->description,"row bands active")
-                    ? " rows:banded" : " rows:serial";
+            char terrain_status[96];
+            scene_terrain_status(scene,terrain_status,sizeof(terrain_status));
             snprintf(stats, sizeof(stats), "CRT:%s %dx%d x%d  term:%.1fms%s  (? help)",
-                     g_presets[preset_idx], fb_w, fb_h, (int)step, present_ms, rows_mode);
+                     g_presets[preset_idx], fb_w, fb_h, (int)step, present_ms, terrain_status);
             tui_hud(tui, scene ? scene->name : "?", fps, (i32)frame, stats);
         }
 
@@ -273,7 +274,7 @@ int main(int argc, char **argv) {
             lines[nl++] = "Controls:  space=pause   n/p or arrows=scene   tab=cycle CRT";
             lines[nl++] = "           1-9=jump   +/-=scene param   h=HUD   r=reset   q=quit";
             lines[nl++] = scene && scene->name && !strcmp(scene->name,"terrain")
-                ? "Terrain: Enter toggles native row bands" : "";
+                ? "Terrain: Enter=serial/bands  P=scan/cache  u/d=altitude  f=roughness" : "";
             /* rows available for the list = terminal rows - borders/title/controls */
             i32 avail = rows - 8; if (avail < 4) avail = 4; if (avail > MAXL-4) avail = MAXL-4;
             i32 ncol = (nscenes + avail - 1) / avail; if (ncol < 1) ncol = 1;

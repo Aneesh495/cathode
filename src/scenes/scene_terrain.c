@@ -3,7 +3,7 @@
  * A heightfield generated with fbm/ridged noise scrolls under the camera;
  * rasterized with altitude/slope coloring and distance fog.
  * ========================================================================== */
-#include "cathode/scene.h"
+#include "cathode/terrain.h"
 #include "cathode/tui.h"
 #include "cathode/raster.h"
 #include "cathode/noise.h"
@@ -11,6 +11,7 @@
 #include "cathode/vec.h"
 #include "threadpool.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <math.h>
 
@@ -22,7 +23,9 @@ typedef struct {
     i32 w,ht; f32 t;
     f32 speed, rough, alt;
     ThreadPool *pool;
-    int parallel;
+    enum { TERRAIN_SERIAL, TERRAIN_SCAN, TERRAIN_CACHED } mode;
+    RasterBandProfile last_profile;
+    u32 last_batches;
 } TerrainState;
 
 static f32 sample_height(f32 x, f32 z, f32 rough){
@@ -55,8 +58,9 @@ static void te_init(Scene*sc,i32 w,i32 h){
     s->speed=3.0f; s->rough=1.0f; s->alt=3.5f;
     s->h=malloc(sizeof(f32)*GRID*GRID);
     s->mesh=NULL;
-    s->pool=NULL; s->parallel=0;
-    sc->description="Flight over an infinite fractal landscape (Enter: row bands)";
+    s->pool=NULL; s->mode=TERRAIN_SERIAL;
+    memset(&s->last_profile,0,sizeof(s->last_profile));s->last_batches=0;
+    sc->description="Flight over an infinite fractal landscape (Enter: row bands; P: cache)";
     rebuild(s);
 }
 static void te_update(Scene*sc,f32 dt,f32 t){ (void)dt; TerrainState*s=sc->state; s->t=t; rebuild(s); }
@@ -82,22 +86,61 @@ static void te_render(Scene*sc, Framebuffer*fb){
     ctx.ambient=col3(0.25f,0.28f,0.35f);
     ctx.cam_pos=eye; ctx.specular=0.15f; ctx.shininess=8.0f; ctx.wireframe=0;
     ctx.model=mat4_translate(v3(0,-1.0f,0));
-    if(s->parallel) raster_mesh_banded(fb,s->mesh,&ctx,s->pool);
-    else raster_mesh(fb,s->mesh,&ctx);
+    memset(&s->last_profile,0,sizeof(s->last_profile));
+    s->last_batches=0;
+    if(s->mode!=TERRAIN_SERIAL) {
+        unsigned options=s->mode==TERRAIN_CACHED?RASTER_BAND_VERTEX_CACHE:0;
+        s->last_batches=raster_mesh_banded_profiled(fb,s->mesh,&ctx,s->pool,options,&s->last_profile);
+    } else raster_mesh(fb,s->mesh,&ctx);
     (void)sky;
 }
+/* Keep scene navigation and CRT preset selection global. These aliases
+ * retain direct scene-call compatibility while exposing separate keys in
+ * the actual terminal. The pool is allocated once per scene instance. */
 static void te_key(Scene*sc,int key){
     TerrainState*s=sc->state;
-    if(key==KEY_ENTER) {
-        if(s->parallel) s->parallel=0;
-        else { if(!s->pool) s->pool=tp_create(4); s->parallel=s->pool && tp_threads(s->pool)>1; }
-        sc->description=s->parallel?"Flight over an infinite fractal landscape (row bands active; Enter: serial)":
-                                    "Flight over an infinite fractal landscape (Enter: row bands)";
+    if(key==KEY_ENTER || key==KEY_P) {
+        if(key==KEY_ENTER && s->mode!=TERRAIN_SERIAL) s->mode=TERRAIN_SERIAL;
+        else {
+            if(!s->pool) s->pool=tp_create(4);
+            if(s->pool && tp_threads(s->pool)>1) {
+                if(key==KEY_ENTER || s->mode==TERRAIN_CACHED) s->mode=TERRAIN_SCAN;
+                else s->mode=TERRAIN_CACHED;
+            } else s->mode=TERRAIN_SERIAL;
+        }
+        sc->description=s->mode==TERRAIN_CACHED?
+            "Flight over an infinite fractal landscape (row bands active; vertex cache selected)":
+            s->mode==TERRAIN_SCAN?"Flight over an infinite fractal landscape (row bands active; Enter: serial)":
+            "Flight over an infinite fractal landscape (Enter: row bands; P: cache)";
     } else if(key==KEY_PLUS)s->speed*=1.3f; else if(key==KEY_MINUS)s->speed/=1.3f;
-    else if(key==KEY_UP)s->alt+=0.5f; else if(key==KEY_DOWN)s->alt-=0.5f;
-    else if(key==KEY_TAB){ s->rough = s->rough>1.5f?1.0f:2.0f; }
+    else if(key==KEY_U || key==KEY_UP)s->alt+=0.5f;
+    else if(key==KEY_D || key==KEY_DOWN)s->alt-=0.5f;
+    else if(key==KEY_F || key==KEY_TAB){ s->rough = s->rough>1.5f?1.0f:2.0f; }
     if(s->speed<0.3f)s->speed=0.3f; if(s->speed>15)s->speed=15;
     if(s->alt<1.5f)s->alt=1.5f; if(s->alt>10)s->alt=10;
+}
+
+int scene_terrain_raster_stats(const Scene*sc,RasterBandProfile*profile,u32*batches){
+    if(!sc||!sc->name||strcmp(sc->name,"terrain")||!sc->state)return 0;
+    const TerrainState*s=sc->state;
+    if(profile)*profile=s->last_profile;
+    if(batches)*batches=s->last_batches;
+    return 1;
+}
+
+void scene_terrain_status(const Scene*sc,char*out,size_t cap){
+    if(!out||!cap)return;
+    out[0]='\0';
+    if(!sc||!sc->name||strcmp(sc->name,"terrain")||!sc->state)return;
+    const TerrainState*s=sc->state;
+    const char *label="serial";
+    if(s->mode!=TERRAIN_SERIAL) {
+        if(!s->last_batches)label="no-batches";
+        else if(s->last_profile.vertex_cache_active)label="cached";
+        else label=s->mode==TERRAIN_CACHED?"banded-fallback":"banded";
+    }
+    snprintf(out,cap," rows:%s alt:%.1f rough:%.1f speed:%.1f",label,
+             (double)s->alt,(double)s->rough,(double)s->speed);
 }
 static CrtConfig te_crt(Scene*sc){(void)sc;return crt_config_preset("broadcast");}
 static void te_destroy(Scene*sc){ if(sc){ TerrainState*s=sc->state; if(s->mesh)mesh_free(s->mesh); tp_destroy(s->pool); free(s->h); free(s); free(sc);} }
@@ -105,7 +148,7 @@ static void te_destroy(Scene*sc){ if(sc){ TerrainState*s=sc->state; if(s->mesh)m
 Scene *scene_terrain_create(void){
     Scene*sc=calloc(1,sizeof(Scene));
     if(!sc)return NULL;
-    sc->name="terrain"; sc->description="Flight over an infinite fractal landscape (Enter: row bands)";
+    sc->name="terrain"; sc->description="Flight over an infinite fractal landscape (Enter: row bands; P: cache)";
     sc->state=calloc(1,sizeof(TerrainState));
     if(!sc->state){free(sc);return NULL;}
     sc->init=te_init;sc->update=te_update;sc->render=te_render;sc->on_key=te_key;

@@ -230,3 +230,26 @@ roughness, altitude, tiny views and reinitialization. Its warmed timing
 includes complete scene update and render phases with alternating order,
 not merely a transform kernel. The measurements are workload-specific and
 not portable performance thresholds.
+
+## Native terrain controls and measured raster modes
+
+The interactive terrain starts in the original serial renderer. Enter
+switches between serial and row workers; uppercase P selects the shared
+vertex-cache backend or switches it back to the row scan. Lowercase p
+and arrows remain global scene navigation. U/D adjust altitude, F
+toggles roughness and +/- adjust flight speed, leaving Tab exclusively
+for the CRT preset. Reset restores the original flight parameters and
+serial rendering. The HUD reports observed dispatch (including
+no-batch or allocation fallback states), not just the requested mode.
+
+The native integration test compares the real scene at 480×360 in
+serial, four-worker scan and cache modes. All three receive identical
+changing times and controls and the order rotates over three measured
+repetitions after one warmup. It compares full RGB and depth, checks
+that the cache actually ran with 9,216 transforms instead of 54,150,
+and repeats at a tiny viewport and after reset. Timing includes the
+actual scene's profiling, geometry update and render, not terminal
+emulator I/O. The independent pseudo-terminal test drives the built
+interactive executable and observes these controls and HUD changes.
+No mode earns a machine-independent speedup claim; serial remains
+the default, with the other two explicitly selectable.
