@@ -203,3 +203,30 @@ The matched heightfield timing includes both barriers and stable compaction;
 the reported preparation-batch count proves that the geometry workers were
 actually dispatched. Parallel preparation is opt-in; no universal speedup is
 assumed.
+
+## Terrain update and fixed-topology reuse
+
+The terrain scene has 9,216 height samples and 18,050 fixed triangle
+indices. A fresh heightfield allocates a mesh and both arrays, writes the
+canonical index sequence, then computes attributes and area-weighted
+normals. The in-place update first validates the dimensions, counts and
+exact canonical topology (not merely equal vertex and face counts).
+Consequently a transposed grid or corrupted index rejects without changing
+the previous frame. The successful update uses the same vertex arithmetic
+and serial normal accumulation order; it does not allocate replacement
+geometry or write triangle indices. This trades an O(F) validation scan
+for avoiding allocation and topology writes. Total work is O(V+F).
+A separate native matched test compares complete geometry of fresh versus
+reused builds at changing heights, verifies both buffer addresses, and
+times construction plus teardown against the in-place update.
+
+When the existing Enter row-band mode is enabled, the persistent pool also
+samples independent heightfield rows. Noise lookup tables are immutable.
+The join precedes the shared attribute update and normal accumulation;
+no worker races on normals. The default serial sampling/raster path
+remains unchanged in output and uses in-place mesh updates as well.
+The actual scene test compares RGB and depth across changing time, speed,
+roughness, altitude, tiny views and reinitialization. Its warmed timing
+includes complete scene update and render phases with alternating order,
+not merely a transform kernel. The measurements are workload-specific and
+not portable performance thresholds.

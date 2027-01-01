@@ -276,6 +276,37 @@ static void test_vertex_cache(void) {
     free(tri);free(vertices);fb_destroy(serial);fb_destroy(scan);fb_destroy(cached);
 }
 
+static void test_heightfield_reuse(void) {
+    const f32 first[6]={-.1f,.2f,.3f,.4f,.5f,.6f};
+    const f32 next[6]={.8f,-.5f,.1f,.2f,-.2f,1.0f};
+    Mesh *m=mesh_from_heightfield(first,3,2,3,1);
+    Mesh *fresh=mesh_from_heightfield(next,3,2,5,2);
+    ok("fixed-topology fixture allocated",m&&fresh);
+    if(!m||!fresh){mesh_free(m);mesh_free(fresh);return;}
+    Vertex *vertices=m->verts;Tri *indices=m->tris;
+    Tri saved[4];memcpy(saved,indices,sizeof(saved));
+    ok("heightfield reuse updates exact geometry and normals in existing buffers",
+       mesh_update_heightfield(m,next,3,2,5,2)&&m->verts==vertices&&m->tris==indices&&
+       !memcmp(m->verts,fresh->verts,6*sizeof(Vertex))&&!memcmp(saved,indices,sizeof(saved)));
+    Vertex preserved[6];memcpy(preserved,m->verts,sizeof(preserved));
+    ok("transposed dimensions reject despite equal vertex and face counts",
+       !mesh_update_heightfield(m,first,2,3,3,1)&&!memcmp(preserved,m->verts,sizeof(preserved))&&
+       !memcmp(saved,indices,sizeof(saved)));
+    indices[1].a=99;
+    ok("noncanonical triangle rejects without changing attributes or indices",
+       !mesh_update_heightfield(m,first,3,2,3,1)&&indices[1].a==99&&
+       !memcmp(preserved,m->verts,sizeof(preserved)));
+    memcpy(indices,saved,sizeof(saved));
+    ok("invalid input rejects without touching previous frame",
+       !mesh_update_heightfield(m,NULL,3,2,3,1)&&!mesh_update_heightfield(m,next,1,2,3,1)&&
+       !memcmp(preserved,m->verts,sizeof(preserved)));
+    Mesh *restored=mesh_from_heightfield(first,3,2,3,1);
+    ok("repeated update restores exact original attributes",
+       restored&&mesh_update_heightfield(m,first,3,2,3,1)&&m->verts==vertices&&m->tris==indices&&
+       !memcmp(m->verts,restored->verts,6*sizeof(Vertex)));
+    mesh_free(restored);mesh_free(fresh);mesh_free(m);
+}
+
 int main(void){
     printf("== CATHODE rasterizer ==\n");
 
@@ -527,6 +558,7 @@ int main(void){
     ok("nonfinite clip geometry rejected under fast-math",rejected);
     fb_destroy(clip_a); fb_destroy(clip_b);
 
+    test_heightfield_reuse();
     test_mesh_bands(&ctx);
     test_band_index();
     test_vertex_cache();
