@@ -307,6 +307,44 @@ static void test_heightfield_reuse(void) {
     mesh_free(restored);mesh_free(fresh);mesh_free(m);
 }
 
+
+static void test_reusable_workspace(const RasterCtx *camera){
+    Mesh *small=mesh_cube(1.0f),*large=mesh_sphere(1.0f,16,24);
+    Framebuffer *a=fb_create(79,55),*b=fb_create(79,55);
+    ThreadPool *pool=tp_create(4);
+    RasterWorkspace *workspace=raster_workspace_create();
+    ok("reusable workspace fixtures allocated",small&&large&&a&&b&&pool&&workspace);
+    if(!small||!large||!a||!b||!pool||!workspace)goto done;
+    if(tp_threads(pool)<=1){ok("reusable workspace workers",0);goto done;}
+    const size_t px=79u*55u;
+    const unsigned options=RASTER_BAND_VERTEX_CACHE;
+    const u32 allocation_counts[]={2,1,0,0,0,0};
+    for(int k=0;k<6;k++){
+        Mesh *m=(k==0||k>=4)?small:large;
+        RasterCtx ctx=*camera;
+        ctx.model=mat4_rotate_y(.1f*(f32)k);
+        ctx.wireframe=k==3;
+        if(k==2)for(u32 i=0;i<large->nverts;i++)large->verts[i].color=col3(.2f,.7f,.3f);
+        fb_clear(a,col3(0,0,0));fb_clear_depth(a,1e30f);
+        fb_clear(b,col3(0,0,0));fb_clear_depth(b,1e30f);
+        raster_mesh(a,m,&ctx);
+        RasterBandProfile profile;
+        u32 batches=raster_mesh_banded_workspace(b,m,&ctx,pool,options,workspace,&profile);
+        ok("workspace reuse matches serial after growth, changed colors and mode",
+           !memcmp(a->px,b->px,px*3*sizeof(f32))&&!memcmp(a->depth,b->depth,px*sizeof(f32)));
+        ok("workspace allocates only on first use or bounded growth",
+           profile.scratch_allocations==allocation_counts[k]&&
+           (ctx.wireframe ? batches==0 : batches>0&&profile.vertex_cache_active));
+    }
+    RasterBandProfile one_shot;
+    fb_clear(b,col3(0,0,0));fb_clear_depth(b,1e30f);
+    raster_mesh_banded_profiled(b,small,camera,pool,options,&one_shot);
+    ok("legacy one-shot entry still owns both buffers",one_shot.scratch_allocations==2);
+done:
+    raster_workspace_destroy(workspace);tp_destroy(pool);
+    mesh_free(small);mesh_free(large);fb_destroy(a);fb_destroy(b);
+}
+
 int main(void){
     printf("== CATHODE rasterizer ==\n");
 
@@ -558,6 +596,7 @@ int main(void){
     ok("nonfinite clip geometry rejected under fast-math",rejected);
     fb_destroy(clip_a); fb_destroy(clip_b);
 
+    test_reusable_workspace(&ctx);
     test_heightfield_reuse();
     test_mesh_bands(&ctx);
     test_band_index();

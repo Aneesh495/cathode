@@ -194,7 +194,7 @@ int main(int argc, char **argv) {
 
         /* ---- input ---- */
         Key k;
-        while ((k = tui_poll(tui)) != KEY_NONE) {
+        while (running && (k = tui_poll(tui)) != KEY_NONE) {
             switch (k) {
                 case KEY_QUIT: running = 0; break;
                 case KEY_SPACE: paused = !paused; break;
@@ -238,6 +238,10 @@ int main(int argc, char **argv) {
             crt_set_config(crt, &cfg);
             tui_force_redraw(tui);
         }
+
+        /* Quit without starting another potentially expensive frame or
+         * applying any later queued control inputs. */
+        if (!running) break;
 
         /* ---- update ---- */
         if (!paused) sim_time += dt;

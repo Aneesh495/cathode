@@ -37,10 +37,10 @@ def exercise(binary):
                 buf = (buf + chunk)[-262144:]
                 if re.search(pattern, buf):
                     return
-            if child.poll() is not None:
-                break
+            # The process can exit after writing its last bytes. Drain the
+            # PTY to EOF/EIO rather than stopping on a process-status race.
         hud = re.findall(rb"scene:[^\x1b\r\n]{0,200}", buf)
-        raise AssertionError(f"missing terminal state {pattern!r}; last HUD {hud[-2:]!r}")
+        raise AssertionError(f"missing terminal state {pattern!r}; last HUD {hud[-2:]!r}; process status {child.poll()!r}")
 
     def key(data, pattern):
         os.write(master, data)

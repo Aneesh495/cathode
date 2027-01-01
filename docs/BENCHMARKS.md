@@ -268,6 +268,22 @@ interactive executable and observes these controls and HUD changes.
 No mode earns a machine-independent speedup claim; serial remains
 the default, with the other two explicitly selectable.
 
+### Persistent raster scratch
+
+The row-worker scene owns one optional scratch workspace. The projected-face
+buffer grows only up to the established 1,024-face batch bound, and the
+optional direct-mapped vertex cache has 1,024 entries. Each dispatch clears
+vertex keys before preparing any face; sharing lifetime does not allow
+reuse of transformed attributes across meshes, model/view/projection changes
+or frames. All workers join before scratch reuse. Failed face-buffer growth
+falls back to the serial renderer without discarding the old allocation;
+failed vertex-cache allocation retains the uncached path. The legacy one-shot
+API remains valid. The native integration counts actual successful scratch
+buffer allocations over a warmup and three changing frames, and the unit
+suite compares serial RGB/depth after growing the buffer, changing mesh
+attributes and switching wireframe off and on. Reuse removes allocations,
+not triangle preparation work, and no universal elapsed-time gain is implied.
+
 ## Gradient lattice coordinate bounds
 
 Perlin2/3 sample a 256-cell periodic permutation table. Binary32

@@ -352,6 +352,23 @@ typedef struct {
     i32 miny,maxy;
 } ProjectedFace;
 
+struct RasterWorkspace {
+    ProjectedFace *faces;
+    u32 face_capacity;
+    VertexCache *cache;
+};
+
+RasterWorkspace *raster_workspace_create(void) {
+    return calloc(1,sizeof(RasterWorkspace));
+}
+
+void raster_workspace_destroy(RasterWorkspace *workspace) {
+    if(!workspace)return;
+    free(workspace->cache);
+    free(workspace->faces);
+    free(workspace);
+}
+
 /* Prepare one face into its own source-order slot. Negative n denotes an
  * invalid index; zero denotes a valid face completely clipped away. */
 static u32 prepare_face(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
@@ -470,8 +487,9 @@ static void draw_band(void *user, i32 y0, i32 y1) {
     }
 }
 
-u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
-                                 ThreadPool *pool, unsigned options, RasterBandProfile *profile) {
+u32 raster_mesh_banded_workspace(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
+                                  ThreadPool *pool, unsigned options,
+                                  RasterWorkspace *workspace, RasterBandProfile *profile) {
     if(profile) memset(profile,0,sizeof(*profile));
     if (!fb || !m || !ctx || !m->verts || !m->tris || !m->ntris ||
         fb->w<=0 || fb->h<=0) return 0;
@@ -482,15 +500,33 @@ u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx 
         return 0;
     }
     const u32 cap=m->ntris<RASTER_FACE_BATCH?m->ntris:RASTER_FACE_BATCH;
-    ProjectedFace *faces=malloc((size_t)cap*sizeof(*faces));
-    if(!faces) { raster_mesh(fb,m,ctx); return 0; }
+    ProjectedFace *faces=NULL;
+    if(workspace && workspace->face_capacity>=cap) {
+        faces=workspace->faces;
+    } else {
+        /* The capacity is bounded by RASTER_FACE_BATCH, independent of mesh
+         * and viewport size. Failed growth retains old workspace ownership. */
+        faces=realloc(workspace?workspace->faces:NULL,(size_t)cap*sizeof(*faces));
+        if(!faces) { raster_mesh(fb,m,ctx); return 0; }
+        if(workspace){workspace->faces=faces;workspace->face_capacity=cap;}
+        if(profile) ++profile->scratch_allocations;
+    }
     const i32 band_height=tp_band_height(pool,fb->h);
     const i32 band_count=fb->h/band_height+(fb->h%band_height!=0);
     BandIndex index;
     VertexCache *cache=NULL;
     if(options&RASTER_BAND_VERTEX_CACHE) {
-        cache=malloc(sizeof(*cache));
+        cache=workspace?workspace->cache:NULL;
+        if(!cache) {
+            cache=malloc(sizeof(*cache));
+            if(cache) {
+                if(workspace)workspace->cache=cache;
+                if(profile)++profile->scratch_allocations;
+            }
+        }
         if(cache) {
+            /* Scratch lifetime may span frames, but vertex identity does
+             * not. Invalidate all slots before using new mesh/matrices. */
             memset(cache->keys,0,sizeof(cache->keys));
             if(profile)profile->vertex_cache_active=1;
         }
@@ -546,9 +582,13 @@ u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx 
         }
         start+=chunk;
     }
-    free(cache);
-    free(faces);
+    if(!workspace){ free(cache); free(faces); }
     return dispatched;
+}
+
+u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
+                                 ThreadPool *pool, unsigned options, RasterBandProfile *profile) {
+    return raster_mesh_banded_workspace(fb,m,ctx,pool,options,NULL,profile);
 }
 
 u32 raster_mesh_banded(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
