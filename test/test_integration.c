@@ -106,6 +106,59 @@ static double median3(double a,double b,double c) {
     return a>b?a:b;
 }
 
+/* Match actual scene update and raster phases, including changing terrain
+ * heights and control state. Only the persistent pool setup is excluded.
+ * Timings are diagnostics; every displayed frame must be identical. */
+static void measure_terrain_frames(void) {
+    enum { W=480,H=360 };
+    Scene *sc[2]={scene_terrain_create(),scene_terrain_create()};
+    Framebuffer *fb[2]={fb_create(W,H),fb_create(W,H)};
+    check("terrain timing scenes and frames allocated",sc[0]&&sc[1]&&fb[0]&&fb[1]);
+    if(!sc[0]||!sc[1]||!fb[0]||!fb[1]) {
+        for(int k=0;k<2;++k){if(sc[k])sc[k]->destroy(sc[k]);if(fb[k])fb_destroy(fb[k]);}
+        return;
+    }
+    for(int k=0;k<2;++k)sc[k]->init(sc[k],W,H);
+    sc[1]->on_key(sc[1],KEY_ENTER);
+    const size_t pixels=(size_t)W*H;
+    double update[2][3]={{0}},render[2][3]={{0}},total[2][3]={{0}};
+    int exact=1, visible=1;
+    for(int rep=-1;rep<3;++rep) {
+        if(rep==1)for(int k=0;k<2;++k) {
+            sc[k]->on_key(sc[k],KEY_PLUS);sc[k]->on_key(sc[k],KEY_TAB);sc[k]->on_key(sc[k],KEY_UP);
+        }
+        if(rep==2)for(int k=0;k<2;++k)sc[k]->on_key(sc[k],KEY_DOWN);
+        for(int slot=0;slot<2;++slot) {
+            int k=(rep&1)?1-slot:slot;
+            double t0=mono_seconds();
+            sc[k]->update(sc[k],1.0f/30.0f,(rep+2)*.31f);
+            double t1=mono_seconds();
+            sc[k]->render(sc[k],fb[k]);
+            double t2=mono_seconds();
+            if(rep>=0){update[k][rep]=t1-t0;render[k][rep]=t2-t1;total[k][rep]=t2-t0;}
+        }
+        if(memcmp(fb[0]->px,fb[1]->px,pixels*3*sizeof(f32)) ||
+           memcmp(fb[0]->depth,fb[1]->depth,pixels*sizeof(f32)))exact=0;
+        size_t written=0;
+        for(size_t i=0;i<pixels;++i)if(fb[0]->depth[i]<1e29f)++written;
+        if(written<100)visible=0;
+    }
+    check("changing terrain serial and row-band frames are exact",exact&&visible);
+    check("terrain parallel path remained selected",strstr(sc[1]->description,"row bands active")!=NULL);
+    for(int k=0;k<2;++k)printf("  terrain frame %s median-of-3 ms: update %.4f, render %.4f, total %.4f\n",
+        k?"parallel":"serial",1000*median3(update[k][0],update[k][1],update[k][2]),
+        1000*median3(render[k][0],render[k][1],render[k][2]),
+        1000*median3(total[k][0],total[k][1],total[k][2]));
+    Framebuffer *tiny[2]={fb_create(9,7),fb_create(9,7)};
+    check("terrain tiny frames allocated",tiny[0]&&tiny[1]);
+    if(tiny[0]&&tiny[1]) {
+        for(int k=0;k<2;++k)sc[k]->render(sc[k],tiny[k]);
+        check("terrain tiny view exact",!memcmp(tiny[0]->px,tiny[1]->px,9*7*3*sizeof(f32)) &&
+            !memcmp(tiny[0]->depth,tiny[1]->depth,9*7*sizeof(f32)));
+    }
+    for(int k=0;k<2;++k){if(tiny[k])fb_destroy(tiny[k]);sc[k]->destroy(sc[k]);fb_destroy(fb[k]);}
+}
+
 /* Same native workload, same frozen camera, same exact output for each worker
  * count. Include transform, clipping, allocations, and synchronization;
  * exclude framebuffer initialization and persistent pool creation equally.
@@ -217,6 +270,7 @@ int main(void) {
     printf("== CATHODE end-to-end integration test ==\n");
     scenes_register_all();
     check_terrain_row_bands();
+    measure_terrain_frames();
     measure_banded_raster();
 
     const i32 W = 96, H = 72;
