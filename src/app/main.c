@@ -320,6 +320,8 @@ int main(int argc, char **argv) {
     fb_destroy(scene_fb);
     fb_destroy(disp_fb);
     tui_destroy(tui);
-    printf("cathode: clean exit after %lld frames\n", (long long)frame);
+    char final_line[96];
+    snprintf(final_line,sizeof(final_line),"cathode: clean exit after %lld frames\n", (long long)frame);
+    tui_write_message(final_line);
     return 0;
 }
