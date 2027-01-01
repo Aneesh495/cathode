@@ -266,13 +266,16 @@ static void project_and_draw(Framebuffer *fb, VOut tri[3], const RasterCtx *ctx,
 }
 
 void raster_mesh(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx) {
+    if (!fb || !m || !ctx || !m->verts || !m->tris) return;
     /* precompute MVP and model/normal matrices */
     Mat4 mv = mat4_mul(ctx->view, ctx->model);
     Mat4 mvp = mat4_mul(ctx->proj, mv);
 
 
     for (u32 t=0;t<m->ntris;++t){
-        u32 ia=m->tris[t].a, ib=m->tris[t].b, ic=m->tris[t].c;
+        Tri face=m->tris[t];
+        if (!mesh_triangle_indices_valid(m,face)) continue;
+        u32 ia=face.a, ib=face.b, ic=face.c;
         const Vertex *va=&m->verts[ia], *vb=&m->verts[ib], *vc=&m->verts[ic];
 
         VOut O[3]; const Vertex *vv[3]={va,vb,vc};

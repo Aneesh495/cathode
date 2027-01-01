@@ -22,6 +22,11 @@ typedef struct {
     Tri    *tris;  u32 ntris;
 } Mesh;
 
+/* Validate the reported vertex span before dereferencing a face. */
+static inline int mesh_triangle_indices_valid(const Mesh *m, Tri t) {
+    return t.a < m->nverts && t.b < m->nverts && t.c < m->nverts;
+}
+
 /* Optional texture sampler: given perspective-correct UV (any range; wrap or
  * clamp as you like) return a color that MODULATES the interpolated base color.
  * NULL disables texturing (identical output to the untextured path). */
@@ -47,9 +52,11 @@ Mesh *mesh_torus(f32 R, f32 r, int nmaj, int nmin);
 Mesh *mesh_icosphere(f32 radius, int subdiv);
 Mesh *mesh_from_heightfield(const f32 *h, int nx, int ny, f32 scale, f32 zscale);
 void  mesh_free(Mesh *m);
+/* Ignore out-of-range faces while accumulating normals over valid geometry. */
 void  mesh_compute_normals(Mesh *m);
 
-/* Draw a mesh into fb using ctx. Near-clipped before projection, depth-tested. */
+/* Draw a mesh into fb using ctx. Invalid face indices are ignored;
+ * valid geometry is near-clipped before projection and depth-tested. */
 void  raster_mesh(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx);
 /* Draw a single triangle in homogeneous clip-space coordinates, near-clipped. */
 void  raster_triangle_clip(Framebuffer *fb, Vec4 a, Vec4 b, Vec4 c,

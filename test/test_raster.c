@@ -92,6 +92,17 @@ int main(void){
     ok("mixed mesh matches valid-only color and depth",
        !memcmp(invalid_fb->px,valid_fb->px,(size_t)W*H*3*sizeof(f32)) &&
        !memcmp(invalid_fb->depth,valid_fb->depth,(size_t)W*H*sizeof(f32)));
+    fb_clear(invalid_fb,col3(0,0,0)); fb_clear_depth(invalid_fb,1e30f);
+    Tri extreme={0,1,0xffffffffu};
+    Mesh impossible={guarded,3,&extreme,1};
+    raster_mesh(invalid_fb,&impossible,&identity);
+    mesh_compute_normals(&impossible);
+    ok("maximum face index cannot write pixels or sentinel",
+       depth_written(invalid_fb)==0 && guarded[3].normal.x==7);
+    Mesh missing={guarded,3,NULL,1};
+    raster_mesh(invalid_fb,&missing,&identity);
+    mesh_compute_normals(&missing);
+    ok("missing face storage writes no pixels",depth_written(invalid_fb)==0);
     fb_destroy(invalid_fb); fb_destroy(valid_fb);
 
     /* occlusion: near triangle should win over far one regardless of order.

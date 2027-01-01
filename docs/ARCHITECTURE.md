@@ -118,3 +118,20 @@ rejects nonfinite clip positions. This bounds projection coordinates
 before rasterization; it is not a guarantee about arbitrary nonfinite
 shading attributes or a parallel rendering implementation. No
 frame-rate claim follows from this correctness fix.
+
+
+### Mesh vertex-span boundary
+
+Mesh consumers use one shared index predicate before taking vertex addresses.
+A face referencing an index outside the declared nverts range is ignored
+by both the rasterizer and area-weighted normal computation. Valid faces
+keep their input order and unchanged interpolation/accumulation. A missing
+required buffer is treated as an empty/invalid submission rather than
+dereferenced. The API cannot verify how much memory the caller actually
+allocated behind a non-null pointer; its contract is the reported span.
+
+The native fixture uses a real allocated vertex just outside the logical
+span. It detects old writes to the sentinel and rasterization of an
+invalid-only face without needing an out-of-bounds allocation crash.
+It also verifies mixed geometry against a valid-only framebuffer and
+normal oracle, with an extreme index and null-face control.
