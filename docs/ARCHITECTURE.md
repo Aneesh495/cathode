@@ -91,7 +91,7 @@ Before dividing by w, the raster entrypoints intersect each triangle with
 the positive-w guard and all six OpenGL-style viewing half-spaces:
 `w >= epsilon`, `-w <= x <= w`, `-w <= y <= w`, and `-w <= z <= w`.
 The guard excludes the singular projective denominator. Nonfinite input
-clip coordinates are rejected before any viewport integer conversion.
+clip coordinates are rejected before any viewport integer conversion. The guard checks IEEE-754 binary32 exponent bits rather than relying on floating-point classification, which the fast-math build can optimize away.
 
 For an edge a to b crossing a plane with signed linear distance d, the
 intersection parameter is `t = d(a) / (d(a) - d(b))`. Interpolate clip

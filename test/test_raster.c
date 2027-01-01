@@ -156,9 +156,25 @@ int main(void){
         if(depth_written(clip_a)!=0) outside=0;
     }
     ok("all four extreme side-plane outsiders rejected before integer conversion",outside);
-    fb_clear(clip_a,col3(0,0,0)); fb_clear_depth(clip_a,1e30f);
-    raster_triangle_clip(clip_a,v4(NAN,0,0,1),pb,pc,white,white,white,norm,norm,norm,&c2);
-    ok("nonfinite clip geometry rejected",depth_written(clip_a)==0);
+    /* Construct IEEE-754 nonfinite inputs as bytes: this suite is also
+       compiled with -ffast-math, so NAN/INFINITY literals are unsuitable. */
+    const u32 nonfinite_bits[3]={0x7fc00000u,0x7f800000u,0xff800000u};
+    int rejected=1;
+    for(int q=0;q<3;++q) {
+        f32 bad;
+        memcpy(&bad,&nonfinite_bits[q],sizeof(bad));
+        for(int component=0;component<4;++component) {
+            fb_clear(clip_a,col3(0,0,0)); fb_clear_depth(clip_a,1e30f);
+            Vec4 v=pa;
+            if(component==0) v.x=bad;
+            else if(component==1) v.y=bad;
+            else if(component==2) v.z=bad;
+            else v.w=bad;
+            raster_triangle_clip(clip_a,v,pb,pc,white,white,white,norm,norm,norm,&c2);
+            if(depth_written(clip_a)!=0) rejected=0;
+        }
+    }
+    ok("nonfinite clip geometry rejected under fast-math",rejected);
     fb_destroy(clip_a); fb_destroy(clip_b);
 
     mesh_free(cube);mesh_free(sph);mesh_free(tor);mesh_free(ico);

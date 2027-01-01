@@ -212,6 +212,16 @@ static int clip_plane(const VOut *in, int n, VOut *out, ClipPlane plane) {
     return count;
 }
 
+/* The renderer is built with -ffast-math, which can fold isfinite()
+ * to true. Inspect the IEEE-754 binary32 exponent without floating-point
+ * classification, using memcpy to avoid aliasing violations. */
+static int finite_clip_scalar(f32 v) {
+    _Static_assert(sizeof(f32)==sizeof(u32),"clip coordinates must be binary32");
+    u32 bits;
+    memcpy(&bits,&v,sizeof(bits));
+    return (bits & 0x7f800000u)!=0x7f800000u;
+}
+
 static f32 clamp_ndc(f32 v) {
     return ct_maxf(-1.0f,ct_minf(1.0f,v));
 }
@@ -223,7 +233,8 @@ static void project_and_draw(Framebuffer *fb, VOut tri[3], const RasterCtx *ctx,
     int n=3;
     for(int k=0;k<3;++k) {
         Vec4 p=tri[k].clip;
-        if(!isfinite(p.x)||!isfinite(p.y)||!isfinite(p.z)||!isfinite(p.w)) return;
+        if(!finite_clip_scalar(p.x)||!finite_clip_scalar(p.y)||
+           !finite_clip_scalar(p.z)||!finite_clip_scalar(p.w)) return;
         poly[k]=tri[k];
     }
     for(int plane=CLIP_POS_W;plane<=CLIP_TOP;++plane) {
