@@ -50,6 +50,61 @@ int main(void){
     int fin=1; for(int i=0;i<W*H*3;++i){ float v=fb->px[i]; if(!(v==v)||v>1e30f){fin=0;break;} }
     ok("output finite", fin);
 
+
+    /* A fourth physical vertex is deliberately outside the declared logical
+     * mesh span. The fixture exposes invalid indexing without UB on the old
+     * implementation, and checks both rendering and normal accumulation. */
+    Vertex guarded[4]={0}, reference[4]={0};
+    Vec3 points[4]={v3(-0.6f,-0.6f,0),v3(0.6f,-0.6f,0),
+                    v3(0,0.6f,0),v3(0,0.6f,0)};
+    for(int k=0;k<4;++k){
+        guarded[k].pos=points[k];
+        guarded[k].normal=v3(0,0,1);
+        guarded[k].color=col3(1,1,1);
+    }
+    guarded[3].normal=v3(7,8,9);
+    memcpy(reference,guarded,sizeof(guarded));
+    Tri faces[2]={{0,1,2},{0,1,3}};
+    Mesh valid_mesh={reference,3,faces,1};
+    Mesh malformed_mesh={guarded,3,faces,2};
+    mesh_compute_normals(&valid_mesh);
+    mesh_compute_normals(&malformed_mesh);
+    ok("normal accumulation preserves vertex outside declared span",
+       guarded[3].normal.x==7 && guarded[3].normal.y==8 && guarded[3].normal.z==9);
+    int normals_equal=1;
+    for(int k=0;k<3;++k)
+        if(memcmp(&guarded[k].normal,&reference[k].normal,sizeof(Vec3))) normals_equal=0;
+    ok("invalid triangle does not change valid normals",normals_equal);
+
+    RasterCtx identity=ctx;
+    identity.model=mat4_identity(); identity.view=mat4_identity(); identity.proj=mat4_identity();
+    identity.ambient=col3(1,1,1); identity.light_color=col3(0,0,0); identity.specular=0;
+    Framebuffer *invalid_fb=fb_create(W,H), *valid_fb=fb_create(W,H);
+    fb_clear(invalid_fb,col3(0,0,0)); fb_clear_depth(invalid_fb,1e30f);
+    fb_clear(valid_fb,col3(0,0,0)); fb_clear_depth(valid_fb,1e30f);
+    Mesh invalid_only={guarded,3,&faces[1],1};
+    raster_mesh(invalid_fb,&invalid_only,&identity);
+    ok("invalid-only mesh writes no pixels",depth_written(invalid_fb)==0);
+    raster_mesh(valid_fb,&valid_mesh,&identity);
+    ok("valid mesh control renders",depth_written(valid_fb)>50);
+    fb_clear(invalid_fb,col3(0,0,0)); fb_clear_depth(invalid_fb,1e30f);
+    raster_mesh(invalid_fb,&malformed_mesh,&identity);
+    ok("mixed mesh matches valid-only color and depth",
+       !memcmp(invalid_fb->px,valid_fb->px,(size_t)W*H*3*sizeof(f32)) &&
+       !memcmp(invalid_fb->depth,valid_fb->depth,(size_t)W*H*sizeof(f32)));
+    fb_clear(invalid_fb,col3(0,0,0)); fb_clear_depth(invalid_fb,1e30f);
+    Tri extreme={0,1,0xffffffffu};
+    Mesh impossible={guarded,3,&extreme,1};
+    raster_mesh(invalid_fb,&impossible,&identity);
+    mesh_compute_normals(&impossible);
+    ok("maximum face index cannot write pixels or sentinel",
+       depth_written(invalid_fb)==0 && guarded[3].normal.x==7);
+    Mesh missing={guarded,3,NULL,1};
+    raster_mesh(invalid_fb,&missing,&identity);
+    mesh_compute_normals(&missing);
+    ok("missing face storage writes no pixels",depth_written(invalid_fb)==0);
+    fb_destroy(invalid_fb); fb_destroy(valid_fb);
+
     /* occlusion: near triangle should win over far one regardless of order.
        Draw FAR blue first, then NEAR red, both covering screen center. */
     Framebuffer *f2=fb_create(W,H); fb_clear(f2,col3(0,0,0)); fb_clear_depth(f2,1e30f);

@@ -21,9 +21,12 @@ void mesh_free(Mesh *m) {
 }
 
 void mesh_compute_normals(Mesh *m) {
+    if (!m || !m->verts || (m->ntris && !m->tris)) return;
     for (u32 i = 0; i < m->nverts; ++i) m->verts[i].normal = v3(0,0,0);
     for (u32 t = 0; t < m->ntris; ++t) {
-        u32 ia=m->tris[t].a, ib=m->tris[t].b, ic=m->tris[t].c;
+        Tri face=m->tris[t];
+        if (!mesh_triangle_indices_valid(m,face)) continue;
+        u32 ia=face.a, ib=face.b, ic=face.c;
         Vec3 a=m->verts[ia].pos, b=m->verts[ib].pos, c=m->verts[ic].pos;
         Vec3 fn = v3_cross(v3_sub(b,a), v3_sub(c,a));  /* area-weighted */
         m->verts[ia].normal = v3_add(m->verts[ia].normal, fn);
