@@ -352,6 +352,47 @@ typedef struct {
     i32 miny,maxy;
 } ProjectedFace;
 
+/* Prepare one face into its own source-order slot. Negative n denotes an
+ * invalid index; zero denotes a valid face completely clipped away. */
+static u32 prepare_face(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
+                        const Mat4 *mvp, Tri face, VertexCache *cache,
+                        ProjectedFace *out) {
+    if(!mesh_triangle_indices_valid(m,face)) { out->n=-1; return 0; }
+    VOut tri[3];
+    u32 transformed=3;
+    if(cache) transformed=transform_face_cached(m,face,ctx,mvp,cache,tri);
+    else transform_face(m,face,ctx,mvp,tri);
+    const int n=project_polygon(fb,tri,out->vertices);
+    out->n=n;
+    if(n>=3) {
+        f32 lo=out->vertices[0].clip.y, hi=lo;
+        for(int k=1;k<n;++k) {
+            lo=ct_minf(lo,out->vertices[k].clip.y);
+            hi=ct_maxf(hi,out->vertices[k].clip.y);
+        }
+        out->miny=(i32)floorf(lo); out->maxy=(i32)ceilf(hi);
+    }
+    return transformed;
+}
+
+typedef struct {
+    Framebuffer *fb;
+    const Mesh *mesh;
+    const RasterCtx *ctx;
+    const Mat4 *mvp;
+    u32 start;
+    ProjectedFace *faces;
+} PrepareJob;
+
+/* Workers write disjoint source-index slots. The framebuffer is read only
+ * for its dimensions; no rendering and no shared cache are involved. */
+static void prepare_range(void *user, i32 first, i32 last) {
+    const PrepareJob *job=user;
+    for(i32 j=first;j<last;++j)
+        prepare_face(job->fb,job->mesh,job->ctx,job->mvp,
+                     job->mesh->tris[job->start+(u32)j],NULL,&job->faces[j]);
+}
+
 /* Compact CSR index of face IDs in original primitive order. Storage is
  * bounded independently of framebuffer height and mesh size. */
 typedef struct {
@@ -460,28 +501,28 @@ u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx 
         const u32 remain=m->ntris-start;
         const u32 chunk=remain<cap?remain:cap;
         u32 count=0;
-        for(u32 j=0;j<chunk;++j) {
-            const Tri face=m->tris[start+j];
-            if(!mesh_triangle_indices_valid(m,face)) continue;
-            VOut tri[3];
-            u32 transformed=3;
-            if(cache) transformed=transform_face_cached(m,face,ctx,&mvp,cache,tri);
-            else transform_face(m,face,ctx,&mvp,tri);
-            if(profile) {
-                profile->vertex_transforms+=transformed;
-                profile->vertex_cache_hits+=3-transformed;
+        if((options&RASTER_BAND_PARALLEL_PREPARE) && !cache && chunk>=128) {
+            PrepareJob prep={fb,m,ctx,&mvp,start,faces};
+            tp_run_bands(pool,(i32)chunk,prepare_range,&prep);
+            if(profile) ++profile->parallel_prepare_batches;
+            /* Stable compaction after join; no worker completion order can
+             * change depth ties or emission order, even across batches. */
+            for(u32 j=0;j<chunk;++j) {
+                if(profile && faces[j].n>=0) profile->vertex_transforms+=3;
+                if(faces[j].n<3) continue;
+                if(count!=j) memcpy(&faces[count],&faces[j],sizeof(faces[j]));
+                ++count;
             }
-            ProjectedFace *out=&faces[count];
-            const int n=project_polygon(fb,tri,out->vertices);
-            if(n<3) continue;
-            out->n=n;
-            f32 lo=out->vertices[0].clip.y, hi=lo;
-            for(int k=1;k<n;++k) {
-                lo=ct_minf(lo,out->vertices[k].clip.y);
-                hi=ct_maxf(hi,out->vertices[k].clip.y);
+        } else {
+            for(u32 j=0;j<chunk;++j) {
+                ProjectedFace *out=&faces[count];
+                u32 transformed=prepare_face(fb,m,ctx,&mvp,m->tris[start+j],cache,out);
+                if(profile && out->n>=0) {
+                    profile->vertex_transforms+=transformed;
+                    profile->vertex_cache_hits+=3-transformed;
+                }
+                if(out->n>=3) ++count;
             }
-            out->miny=(i32)floorf(lo); out->maxy=(i32)ceilf(hi);
-            ++count;
         }
         if(count) {
             int indexed=(options&RASTER_BAND_INDEX) && fb->h>=32 &&

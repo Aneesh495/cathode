@@ -76,11 +76,15 @@ typedef struct {
     u64 vertex_transforms;
     u64 vertex_cache_hits;
     u32 vertex_cache_active;
+    u32 parallel_prepare_batches;
 } RasterBandProfile;
-enum { RASTER_BAND_INDEX=1u, RASTER_BAND_VERTEX_CACHE=2u };
-/* Opt into the bounded face index and/or vertex cache independently, or
- * measure the original scan scheduler with options=0. Vertex counters are
- * projected source-vertex work, not pixel work; serial fallback reports zero. */
+enum { RASTER_BAND_INDEX=1u, RASTER_BAND_VERTEX_CACHE=2u,
+       RASTER_BAND_PARALLEL_PREPARE=4u };
+/* Opt into the bounded face index, vertex cache or parallel face preparation.
+ * A successfully allocated shared vertex cache takes precedence over parallel
+ * preparation; the latter runs on batches of at least 128 source faces.
+ * options=0 measures the original scan scheduler. Vertex counters are source
+ * vertex work, not pixel work; serial fallback reports zero. */
 u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
                                  struct ThreadPool *pool, unsigned options,
                                  RasterBandProfile *profile);

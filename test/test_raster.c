@@ -22,7 +22,7 @@ static Color3 counted_tex(f32 u, f32 v, void *user) {
 
 static void test_mesh_bands(const RasterCtx *camera) {
     enum { NW=65, NH=49, N=1300 };
-    Vertex verts[9]={0};
+    Vertex verts[12]={0};
     Vec3 positions[3]={v3(-1,-1,0),v3(1,-1,0),v3(0,1,0)};
     for (int k=0;k<9;++k) {
         verts[k].pos=positions[k%3];
@@ -33,6 +33,11 @@ static void test_mesh_bands(const RasterCtx *camera) {
     verts[6].pos=v3(-7,-1,0);
     verts[7].pos=v3(0.8f,-0.5f,3.95f);
     verts[8].pos=v3(0.1f,1.2f,0);
+    /* A valid face completely outside the frustum must occupy a dead slot. */
+    for(int k=9;k<12;++k) {
+        verts[k]=verts[k-9];
+        verts[k].pos.x+=1000;
+    }
     Tri *faces=malloc(N*sizeof(*faces));
     Framebuffer *serial=fb_create(NW,NH),*parallel=fb_create(NW,NH);
     ok("band fixture allocated",faces && serial && parallel);
@@ -41,9 +46,10 @@ static void test_mesh_bands(const RasterCtx *camera) {
         if(k==0) faces[k]=(Tri){0,1,2};
         else if(k%11==0) faces[k]=(Tri){6,7,8};
         else if(k%23==0) faces[k]=(Tri){0,1,99};
+        else if(k%17==0) faces[k]=(Tri){9,10,11};
         else faces[k]=(Tri){3,4,5};
     }
-    Mesh m={verts,9,faces,N};
+    Mesh m={verts,12,faces,N};
     RasterCtx ctx=*camera;
     ctx.model=mat4_identity();
     ctx.view=mat4_look_at(v3(0,0,4),v3(0,0,0),v3(0,1,0));
@@ -73,7 +79,56 @@ static void test_mesh_bands(const RasterCtx *camera) {
                                                profile.vertex_cache_active==0 && profile.vertex_transforms==0);
             if(mode==2) ok("mutable texture callback preserves serial call count",
                            serial_samples>0 && serial_samples==parallel_samples);
+            unsigned opts=RASTER_BAND_PARALLEL_PREPARE|RASTER_BAND_INDEX;
+            parallel_samples=0;
+            fb_clear(parallel,col3(0,0,0));fb_clear_depth(parallel,1e30f);
+            RasterBandProfile prep;
+            u32 prepared=raster_mesh_banded_profiled(parallel,&m,&ctx,pool,opts,&prep);
+            ok("parallel face preparation preserves full RGB/depth and source batches",
+               prepared==batches &&
+               !memcmp(serial->px,parallel->px,count*3*sizeof(f32)) &&
+               !memcmp(serial->depth,parallel->depth,count*sizeof(f32)));
+            if(mode==0 && workers[k]>1) {
+                u64 valid=0;
+                for(int i=0;i<N;++i)valid+=mesh_triangle_indices_valid(&m,faces[i]);
+                ok("parallel face work preserves valid, clipped and invalid slots",
+                   prep.parallel_prepare_batches==2 && prep.vertex_transforms==3*valid &&
+                   prep.vertex_cache_hits==0 && prep.vertex_cache_active==0);
+                fb_clear(parallel,col3(0,0,0));fb_clear_depth(parallel,1e30f);
+                raster_mesh_banded_profiled(parallel,&m,&ctx,pool,
+                    opts|RASTER_BAND_VERTEX_CACHE,&prep);
+                ok("shared cache takes precedence without losing output",
+                   prep.vertex_cache_active && prep.parallel_prepare_batches==0 &&
+                   !memcmp(serial->px,parallel->px,count*3*sizeof(f32)) &&
+                   !memcmp(serial->depth,parallel->depth,count*sizeof(f32)));
+            } else {
+                ok("serial preparation fallback preserves observable ordering",
+                   prep.parallel_prepare_batches==0 && prep.vertex_transforms==0 &&
+                   (mode!=2 || serial_samples==parallel_samples));
+            }
         }
+        ctx.wireframe=0;ctx.texfn=NULL;
+        /* The scheduling threshold is deliberate, not a semantic boundary. */
+        Mesh short_mesh=m;short_mesh.ntris=127;
+        fb_clear(serial,col3(0,0,0));fb_clear_depth(serial,1e30f);
+        fb_clear(parallel,col3(0,0,0));fb_clear_depth(parallel,1e30f);
+        raster_mesh(serial,&short_mesh,&ctx);
+        RasterBandProfile tiny;
+        raster_mesh_banded_profiled(parallel,&short_mesh,&ctx,pool,RASTER_BAND_PARALLEL_PREPARE,&tiny);
+        ok("small preparation stays serial with exact output",
+           tiny.parallel_prepare_batches==0 &&
+           !memcmp(serial->px,parallel->px,count*3*sizeof(f32)) &&
+           !memcmp(serial->depth,parallel->depth,count*sizeof(f32)));
+        Tri outside={9,10,11};
+        Tri culled[256];
+        for(int i=0;i<256;++i)culled[i]=outside;
+        Mesh empty=m;empty.tris=culled;empty.ntris=256;
+        fb_clear(parallel,col3(0,0,0));fb_clear_depth(parallel,1e30f);
+        u32 empty_draw=raster_mesh_banded_profiled(parallel,&empty,&ctx,pool,RASTER_BAND_PARALLEL_PREPARE,&tiny);
+        ok("fully clipped batches prepare but do not dispatch raster work",
+           empty_draw==0 && depth_written(parallel)==0 &&
+           (workers[k]==1 ? tiny.parallel_prepare_batches==0 :
+                tiny.parallel_prepare_batches==1 && tiny.vertex_transforms==768));
         tp_destroy(pool);
     }
     free(faces);fb_destroy(serial);fb_destroy(parallel);
