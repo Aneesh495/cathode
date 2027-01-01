@@ -97,6 +97,41 @@ int main(void){
     ok("fully outside near plane writes no pixels", depth_written(near_a)==0);
     fb_destroy(near_a); fb_destroy(near_b);
 
+    /* Far plane uses the same homogeneous z <= w convention as the
+       projection. The independent quadrilateral is obtained at t=1/2. */
+    Framebuffer *clip_a=fb_create(W,H), *clip_b=fb_create(W,H);
+    fb_clear(clip_a,col3(0,0,0)); fb_clear_depth(clip_a,1e30f);
+    fb_clear(clip_b,col3(0,0,0)); fb_clear_depth(clip_b,1e30f);
+    Vec4 za=v4(-0.8f,-0.8f,0,1), zb=v4(0.8f,-0.8f,0,1), zc=v4(0,0.8f,2,1);
+    Vec4 zi=v4(-0.4f,0,1,1), zj=v4(0.4f,0,1,1);
+    raster_triangle_clip(clip_a,za,zb,zc,white,white,white,norm,norm,norm,&c2);
+    raster_triangle_clip(clip_b,zi,za,zb,white,white,white,norm,norm,norm,&c2);
+    raster_triangle_clip(clip_b,zi,zb,zj,white,white,white,norm,norm,norm,&c2);
+    same=1; valid_depth=1;
+    for(int k=0;k<W*H;++k) {
+        if(fabsf(clip_a->px[3*k]-clip_b->px[3*k])>1e-4f) same=0;
+        if(clip_a->depth[k]<1e29f && clip_a->depth[k]>1.000001f) valid_depth=0;
+    }
+    ok("far plane crossing matches literal clipped polygon",same && count_nonblack(clip_b)>50);
+    ok("far plane never writes out-of-range depth",valid_depth);
+    fb_clear(clip_a,col3(0,0,0)); fb_clear_depth(clip_a,1e30f);
+    raster_triangle_clip(clip_a,v4(-0.5f,-0.5f,2,1),v4(0.5f,-0.5f,2,1),
+                         v4(0,0.5f,2,1),white,white,white,norm,norm,norm,&c2);
+    ok("fully outside far plane writes no pixels",depth_written(clip_a)==0);
+
+    fb_clear(clip_a,col3(0,0,0)); fb_clear_depth(clip_a,1e30f);
+    fb_clear(clip_b,col3(0,0,0)); fb_clear_depth(clip_b,1e30f);
+    Vec4 sa=v4(-0.5f,-0.5f,0,1), sb=v4(2,-0.5f,0,1), sc=v4(-0.5f,0.5f,0,1);
+    Vec4 si=v4(1,-0.5f,0,1), sj=v4(1,-0.1f,0,1);
+    raster_triangle_clip(clip_a,sa,sb,sc,white,white,white,norm,norm,norm,&c2);
+    raster_triangle_clip(clip_b,sa,si,sj,white,white,white,norm,norm,norm,&c2);
+    raster_triangle_clip(clip_b,sa,sj,sc,white,white,white,norm,norm,norm,&c2);
+    same=1;
+    for(int k=0;k<W*H;++k)
+        if(fabsf(clip_a->px[3*k]-clip_b->px[3*k])>1e-4f) same=0;
+    ok("right plane crossing matches literal clipped polygon",same && count_nonblack(clip_b)>50);
+    fb_destroy(clip_a); fb_destroy(clip_b);
+
     mesh_free(cube);mesh_free(sph);mesh_free(tor);mesh_free(ico);
     fb_destroy(fb);fb_destroy(f2);fb_destroy(f3);
 
