@@ -156,8 +156,8 @@ int main(void){
         if(depth_written(clip_a)!=0) outside=0;
     }
     ok("all four extreme side-plane outsiders rejected before integer conversion",outside);
-    /* Construct IEEE-754 nonfinite inputs as bytes: this suite is also
-       compiled with -ffast-math, so NAN/INFINITY literals are unsuitable. */
+    /* Construct exact IEEE-754 encodings as bytes; nonfinite input must
+       remain observable even in the optimized raster build. */
     const u32 nonfinite_bits[3]={0x7fc00000u,0x7f800000u,0xff800000u};
     int rejected=1;
     for(int q=0;q<3;++q) {
@@ -171,7 +171,12 @@ int main(void){
             else if(component==2) v.z=bad;
             else v.w=bad;
             raster_triangle_clip(clip_a,v,pb,pc,white,white,white,norm,norm,norm,&c2);
-            if(depth_written(clip_a)!=0) rejected=0;
+            int written=depth_written(clip_a);
+            if(written!=0) {
+                printf("nonfinite input 0x%08x component %d wrote %d pixels\n",
+                       nonfinite_bits[q],component,written);
+                rejected=0;
+            }
         }
     }
     ok("nonfinite clip geometry rejected under fast-math",rejected);

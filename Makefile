@@ -88,6 +88,10 @@ $(BUILD)/%.o: src/%.cpp
 # BINARIES are relinked wholesale and must NOT gain headers as `$^` inputs.
 -include $(shell find $(BUILD) -name '*.d' 2>/dev/null | while read d; do [ -f "$${d%.d}.o" ] && echo "$$d"; done)
 
+# Clip coordinates are an input boundary and may contain NaNs/infinities.
+# Keep the remaining fast-math optimizations, but do not promise finite values.
+$(BUILD)/render/raster.o: CFLAGS += -fno-finite-math-only
+
 # The engine build of the synth links against the Rust staticlib, so it can use
 # the O(n log n) FFT for its spectrum. The standalone `test_synth` compiles
 # synth.cpp WITHOUT this define (and without libcathode_rustcore.a) and falls
@@ -202,6 +206,9 @@ endef
 # bit-identical (non-fused, non-fast) float rounding, or boundary points'
 # iteration counts diverge. Build this test strict-FP so the equivalence holds.
 test_fractalkernel_CFLAGS := -fno-fast-math -ffp-contract=off
+# These tests compile raster.c directly rather than reuse its object.
+test_raster_CFLAGS := -fno-finite-math-only
+test_render_props_CFLAGS := -fno-finite-math-only
 $(foreach t,$(TESTS),$(eval $(call TEST_template,$(t))))
 
 tests: dirs $(addprefix $(BIN)/,$(TESTS))
