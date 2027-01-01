@@ -49,9 +49,9 @@ Mesh *mesh_from_heightfield(const f32 *h, int nx, int ny, f32 scale, f32 zscale)
 void  mesh_free(Mesh *m);
 void  mesh_compute_normals(Mesh *m);
 
-/* Draw a mesh into fb using ctx. Depth-tested. */
+/* Draw a mesh into fb using ctx. Near-clipped before projection, depth-tested. */
 void  raster_mesh(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx);
-/* Draw a single triangle in already-clip-space coords (used internally + tests). */
+/* Draw a single triangle in homogeneous clip-space coordinates, near-clipped. */
 void  raster_triangle_clip(Framebuffer *fb, Vec4 a, Vec4 b, Vec4 c,
                            Color3 ca, Color3 cb, Color3 cc,
                            Vec3 na, Vec3 nb, Vec3 nc, const RasterCtx *ctx);

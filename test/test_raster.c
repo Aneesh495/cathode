@@ -70,6 +70,33 @@ int main(void){
     Color3 ctr2 = fb_get(f3, W/2, H/2+8);
     ok("occlusion order-independent", ctr2.r>0.5f && ctr2.b<0.5f);
 
+
+    /* Homogeneous near clipping: literal intersection of the two edges at
+       z=-w produces a quadrilateral. Compare to its independently specified
+       two triangles, not to the old renderer's unclipped output. */
+    Framebuffer *near_a=fb_create(W,H), *near_b=fb_create(W,H);
+    fb_clear(near_a,col3(0,0,0)); fb_clear_depth(near_a,1e30f);
+    fb_clear(near_b,col3(0,0,0)); fb_clear_depth(near_b,1e30f);
+    Vec4 qa=v4(-0.8f,-0.8f,0.0f,1), qb=v4(0.8f,-0.8f,0.0f,1);
+    Vec4 qc=v4(0.0f,0.8f,-2.0f,1);
+    Vec4 qi=v4(-0.4f,0.0f,-1.0f,1), qj=v4(0.4f,0.0f,-1.0f,1);
+    Color3 white=col3(1,1,1); Vec3 norm=v3(0,0,1);
+    raster_triangle_clip(near_a,qa,qb,qc,white,white,white,norm,norm,norm,&c2);
+    raster_triangle_clip(near_b,qi,qa,qb,white,white,white,norm,norm,norm,&c2);
+    raster_triangle_clip(near_b,qi,qb,qj,white,white,white,norm,norm,norm,&c2);
+    int same=1, valid_depth=1;
+    for(int k=0;k<W*H;++k) {
+        if (fabsf(near_a->px[3*k]-near_b->px[3*k])>1e-4f) same=0;
+        if (near_a->depth[k]<1e29f && near_a->depth[k]<-1.000001f) valid_depth=0;
+    }
+    ok("near plane crossing matches literal clipped polygon", same && count_nonblack(near_b)>50);
+    ok("near plane never writes out-of-range depth", valid_depth);
+    fb_clear(near_a,col3(0,0,0)); fb_clear_depth(near_a,1e30f);
+    raster_triangle_clip(near_a,v4(-0.5f,-0.5f,-2,1),v4(0.5f,-0.5f,-2,1),
+                         v4(0,0.5f,-2,1),white,white,white,norm,norm,norm,&c2);
+    ok("fully outside near plane writes no pixels", depth_written(near_a)==0);
+    fb_destroy(near_a); fb_destroy(near_b);
+
     mesh_free(cube);mesh_free(sph);mesh_free(tor);mesh_free(ico);
     fb_destroy(fb);fb_destroy(f2);fb_destroy(f3);
 
