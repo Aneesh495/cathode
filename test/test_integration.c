@@ -138,7 +138,18 @@ static void measure_terrain_frames(void) {
             if(rep>=0){update[k][rep]=t1-t0;render[k][rep]=t2-t1;total[k][rep]=t2-t0;}
         }
         if(memcmp(fb[0]->px,fb[1]->px,pixels*3*sizeof(f32)) ||
-           memcmp(fb[0]->depth,fb[1]->depth,pixels*sizeof(f32)))exact=0;
+           memcmp(fb[0]->depth,fb[1]->depth,pixels*sizeof(f32))) {
+            exact=0;
+            size_t rgb=0,depth=0;f32 max_rgb=0,max_depth=0;
+            for(size_t x=0;x<pixels*3;++x)if(memcmp(&fb[0]->px[x],&fb[1]->px[x],sizeof(f32))) {
+                ++rgb;max_rgb=fmaxf(max_rgb,fabsf(fb[0]->px[x]-fb[1]->px[x]));
+            }
+            for(size_t x=0;x<pixels;++x)if(memcmp(&fb[0]->depth[x],&fb[1]->depth[x],sizeof(f32))) {
+                ++depth;max_depth=fmaxf(max_depth,fabsf(fb[0]->depth[x]-fb[1]->depth[x]));
+            }
+            printf("  terrain frame %d mismatch: %zu RGB fields max %.8g, %zu depths max %.8g\n",
+                rep,rgb,max_rgb,depth,max_depth);
+        }
         size_t written=0;
         for(size_t i=0;i<pixels;++i)if(fb[0]->depth[i]<1e29f)++written;
         if(written<100)visible=0;

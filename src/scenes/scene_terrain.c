@@ -39,14 +39,19 @@ typedef struct {
 
 /* Noise tables are read-only; each worker owns complete source rows. Both
  * the caller and workers execute this exact sampling arithmetic. */
+/* Keep a single compiled per-row arithmetic path under -ffast-math.
+ * Inlining a whole serial range permits different induction/FMA
+ * transformations from a dynamically partitioned worker range. */
+static __attribute__((noinline)) void sample_row(const HeightJob *job,i32 j) {
+    for(int i=0;i<GRID;++i) {
+        f32 wx=(f32)i*0.18f;
+        f32 wz=(f32)j*0.18f+job->offset;
+        job->heights[j*GRID+i]=sample_height(wx,wz,job->rough);
+    }
+}
 static void sample_rows(void *user,i32 first,i32 last) {
     const HeightJob *job=user;
-    for(i32 j=first;j<last;++j)
-        for(int i=0;i<GRID;++i) {
-            f32 wx=(f32)i*0.18f;
-            f32 wz=(f32)j*0.18f+job->offset;
-            job->heights[j*GRID+i]=sample_height(wx,wz,job->rough);
-        }
+    for(i32 j=first;j<last;++j)sample_row(job,j);
 }
 
 static void rebuild(TerrainState*s){
