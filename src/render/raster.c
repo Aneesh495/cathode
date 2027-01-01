@@ -155,41 +155,89 @@ static VOut lerp_vout(VOut a, VOut b, double t) {
     return q;
 }
 
-static double near_distance(VOut v, int positive_w) {
-    return positive_w ? (double)v.clip.w - 1e-5 : (double)v.clip.z + (double)v.clip.w;
+typedef enum {
+    CLIP_POS_W, CLIP_NEAR, CLIP_FAR, CLIP_LEFT, CLIP_RIGHT, CLIP_BOTTOM, CLIP_TOP
+} ClipPlane;
+
+/* Three initial vertices plus at most one per half-space. Explicit bound
+ * also guards degenerate floating-point input at polygon boundaries. */
+enum { CLIP_CAPACITY = 10 };
+
+static double clip_distance(VOut v, ClipPlane plane) {
+    const double w=v.clip.w;
+    switch(plane) {
+        case CLIP_POS_W: return w - (double)1e-5f;
+        case CLIP_NEAR: return w + (double)v.clip.z;
+        case CLIP_FAR: return w - (double)v.clip.z;
+        case CLIP_LEFT: return w + (double)v.clip.x;
+        case CLIP_RIGHT: return w - (double)v.clip.x;
+        case CLIP_BOTTOM: return w + (double)v.clip.y;
+        case CLIP_TOP: return w - (double)v.clip.y;
+    }
+    return -1.0;
 }
 
-/* A convex polygon gains at most one vertex per plane. Starting at three,
- * positive-w and near clipping require a maximum of five vertices. */
-static int clip_near_plane(const VOut *in, int n, VOut *out, int positive_w) {
+static void snap_clip_boundary(VOut *q, ClipPlane plane) {
+    switch(plane) {
+        case CLIP_POS_W: q->clip.w=1e-5f; break;
+        case CLIP_NEAR: q->clip.z=-q->clip.w; break;
+        case CLIP_FAR: q->clip.z=q->clip.w; break;
+        case CLIP_LEFT: q->clip.x=-q->clip.w; break;
+        case CLIP_RIGHT: q->clip.x=q->clip.w; break;
+        case CLIP_BOTTOM: q->clip.y=-q->clip.w; break;
+        case CLIP_TOP: q->clip.y=q->clip.w; break;
+    }
+}
+
+static int clip_plane(const VOut *in, int n, VOut *out, ClipPlane plane) {
     int count=0;
     if (n==0) return 0;
     VOut prev=in[n-1];
-    double dp=near_distance(prev, positive_w);
+    double dp=clip_distance(prev,plane);
     for(int k=0;k<n;++k) {
         VOut cur=in[k];
-        double dc=near_distance(cur, positive_w);
+        double dc=clip_distance(cur,plane);
         if ((dp>=0.0)!=(dc>=0.0)) {
             VOut q=lerp_vout(prev,cur,dp/(dp-dc));
-            if (positive_w) q.clip.w=1e-5f;
-            else q.clip.z=-q.clip.w;
+            snap_clip_boundary(&q,plane);
+            if(count>=CLIP_CAPACITY) return -1;
             out[count++]=q;
         }
-        if(dc>=0.0) out[count++]=cur;
+        if(dc>=0.0) {
+            if(count>=CLIP_CAPACITY) return -1;
+            out[count++]=cur;
+        }
         prev=cur; dp=dc;
     }
     return count;
 }
 
+static f32 clamp_ndc(f32 v) {
+    return ct_maxf(-1.0f,ct_minf(1.0f,v));
+}
+
 static void project_and_draw(Framebuffer *fb, VOut tri[3], const RasterCtx *ctx,
                              int wireframe) {
-    VOut tmp[5], poly[5];
-    int n=clip_near_plane(tri,3,tmp,1);
-    n=clip_near_plane(tmp,n,poly,0);
-    if(n<3) return;
+    VOut a[CLIP_CAPACITY], b[CLIP_CAPACITY];
+    VOut *poly=a, *tmp=b;
+    int n=3;
+    for(int k=0;k<3;++k) {
+        Vec4 p=tri[k].clip;
+        if(!isfinite(p.x)||!isfinite(p.y)||!isfinite(p.z)||!isfinite(p.w)) return;
+        poly[k]=tri[k];
+    }
+    for(int plane=CLIP_POS_W;plane<=CLIP_TOP;++plane) {
+        n=clip_plane(poly,n,tmp,(ClipPlane)plane);
+        if(n<3) return;
+        VOut *swap=poly; poly=tmp; tmp=swap;
+    }
     for(int k=0;k<n;++k) {
         f32 iw=1.0f/poly[k].clip.w;
-        f32 ndcx=poly[k].clip.x*iw, ndcy=poly[k].clip.y*iw, ndcz=poly[k].clip.z*iw;
+        /* Only remove roundoff at homogeneous clip boundaries, not arbitrary
+         * offscreen coordinates. Raster and line conversions are now bounded. */
+        f32 ndcx=clamp_ndc(poly[k].clip.x*iw);
+        f32 ndcy=clamp_ndc(poly[k].clip.y*iw);
+        f32 ndcz=clamp_ndc(poly[k].clip.z*iw);
         poly[k].clip.x=(ndcx*0.5f+0.5f)*fb->w;
         poly[k].clip.y=(1.0f-(ndcy*0.5f+0.5f))*fb->h;
         poly[k].clip.z=ndcz;
