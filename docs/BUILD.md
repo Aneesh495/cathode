@@ -71,3 +71,30 @@ changes (a Make prerequisite on the `.a`).
    `--all` over every scene (this is how the octree use-after-free was caught).
 4. `make capture` and eyeball the PNGs  -  the ultimate "does it actually look
    right" check.
+
+## Detached Apple Silicon preview package
+
+On a clean, tracked Apple Silicon checkout, build and verify:
+```sh
+make preview-package
+(cd dist && shasum -a 256 -c cathode-macos-arm64-preview.tar.gz.sha256)
+python3 scripts/package_preview.py verify dist/cathode-macos-arm64-preview.tar.gz
+python3 scripts/package_preview.py extract dist/cathode-macos-arm64-preview.tar.gz /tmp/cathode-preview
+cd /tmp
+/tmp/cathode-preview/bin/cathode --help
+/tmp/cathode-preview/bin/capture terrain 10 terrain.png 320 240
+```
+
+The packaging check creates the archive twice from the same already-built
+executables, requires identical bytes, verifies each member against its
+manifest, rejects a substituted revision and corrupted member, and runs
+the native terminal controls and PNG/GIF captures from a separate working
+directory. It checks actual Mach-O arm64 executable headers and records
+the `otool -L` system dependencies, toolchain and source revision.
+
+Native CI starts from a clean checkout, runs the existing complete native
+suite, then uploads the verified package, checksum and exact source
+revision. The package does not claim reproducible compiler output, Intel
+or Linux support, macOS backward compatibility, signing or notarization.
+An Actions artifact is not a versioned release; verify a specific archive
+checksum against a trusted publication before use.

@@ -277,3 +277,8 @@ help:
 	@echo "make run      - build & launch the interactive demo"
 	@echo "make capture  - render all scenes to PNGs in assets/"
 	@echo "make count    - count lines of code"
+
+.PHONY: preview-package
+preview-package: all
+	python3 test/test_preview_package.py dist/cathode-macos-arm64-preview.tar.gz
+	cd dist && shasum -a 256 cathode-macos-arm64-preview.tar.gz > cathode-macos-arm64-preview.tar.gz.sha256
