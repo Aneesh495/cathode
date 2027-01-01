@@ -296,6 +296,15 @@ int main(void){
        quad->tris[0].a==0&&quad->tris[0].b==2&&quad->tris[0].c==1);
     mesh_free(quad);
 
+    ok("missing heightfield samples rejected",mesh_from_heightfield(NULL,2,2,1,1)==NULL);
+    ok("overflowing heightfield counts rejected before touching samples",
+       mesh_from_heightfield(heights,65537,65537,1,1)==NULL);
+    ok("overflowing heightfield face count rejected",
+       mesh_from_heightfield(heights,65536,32770,1,1)==NULL);
+    ok("overflowing procedural mesh counts rejected",
+       mesh_sphere(1,65536,65536)==NULL && mesh_torus(1,1,65536,65536)==NULL &&
+       mesh_icosphere(1,20)==NULL);
+
     /* generator sanity */
     Mesh *cube=mesh_cube(1.0f);
     Mesh *sph=mesh_sphere(1.0f,16,24);
