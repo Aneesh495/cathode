@@ -16,10 +16,12 @@ import time
 def exercise(binary):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 112, 0, 0))
+    original_flags = fcntl.fcntl(slave, fcntl.F_GETFL)
     child = subprocess.Popen([binary, "terrain", "--quality", "3000"],
                              stdin=slave, stdout=slave, stderr=slave,
                              close_fds=True)
-    os.close(slave)
+    # Keep the original slave description to inspect its restored flags.
+    # The native exit marker, not EOF, remains the success condition.
 
     def wait_for(pattern, limit=4):
         deadline = time.monotonic() + limit
@@ -66,6 +68,8 @@ def exercise(binary):
         wait_for(rb"cathode: clean exit", 4)
         if child.wait(timeout=2) != 0:
             raise AssertionError("native app did not exit successfully")
+        if fcntl.fcntl(slave, fcntl.F_GETFL) != original_flags:
+            raise AssertionError("native app did not restore original terminal file flags")
         print("terrain terminal controls: serial, banded, cached, altitude, roughness, help, CRT, navigation, reset")
     finally:
         if child.poll() is None:
@@ -75,6 +79,7 @@ def exercise(binary):
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
+        os.close(slave)
         os.close(master)
 
 
