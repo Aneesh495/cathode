@@ -200,7 +200,8 @@ static void measure_terrain_frames(void) {
     sc[2]->on_key(sc[2],KEY_P);
     const size_t pixels=(size_t)W*H;
     double update[MODES][3]={{0}},render[MODES][3]={{0}},total[MODES][3]={{0}};
-    int exact=1,visible=1,profiles_ok=1;
+    int exact=1,visible=1,profiles_ok=1,scratch_ok=1;
+    u32 steady_allocations[MODES]={0};
     RasterBandProfile last[MODES]={{0}};
     for(int rep=-1;rep<3;++rep) {
         if(rep==1)for(int k=0;k<MODES;++k) {
@@ -223,6 +224,8 @@ static void measure_terrain_frames(void) {
             } else if(batches==0 || last[k].vertex_cache_active!=(k==2) ||
                       last[k].vertex_transforms!=(k==2?9216u:54150u))profiles_ok=0;
             if(k==2 && last[k].vertex_cache_hits+last[k].vertex_transforms!=54150u)profiles_ok=0;
+            if(rep<0 && last[k].scratch_allocations!=(u32)k)scratch_ok=0;
+            if(rep>=0)steady_allocations[k]+=last[k].scratch_allocations;
         }
         for(int k=1;k<MODES;++k) {
             if(memcmp(fb[0]->px,fb[k]->px,pixels*3*sizeof(f32)) ||
@@ -245,6 +248,10 @@ static void measure_terrain_frames(void) {
     }
     check("changing terrain serial, scan and cached frames are exact",exact&&visible);
     check("actual terrain dispatch uses shared vertex cache, not scan fallback",profiles_ok);
+    printf("  terrain three warmed frame scratch allocations: serial %u, scan %u, cached %u\n",
+           steady_allocations[0],steady_allocations[1],steady_allocations[2]);
+    check("warmed terrain reuses all projected-face and vertex scratch buffers",
+          scratch_ok&&!steady_allocations[0]&&!steady_allocations[1]&&!steady_allocations[2]);
     printf("  terrain actual vertex work: scan %llu, cached %llu, reused %llu\n",
            (unsigned long long)last[1].vertex_transforms,
            (unsigned long long)last[2].vertex_transforms,

@@ -23,6 +23,7 @@ typedef struct {
     i32 w,ht; f32 t;
     f32 speed, rough, alt;
     ThreadPool *pool;
+    RasterWorkspace *workspace;
     enum { TERRAIN_SERIAL, TERRAIN_SCAN, TERRAIN_CACHED } mode;
     RasterBandProfile last_profile;
     u32 last_batches;
@@ -67,12 +68,12 @@ static void rebuild(TerrainState*s){
 static void te_init(Scene*sc,i32 w,i32 h){
     TerrainState*s=sc->state;
     /* Reinitializing a scene also drops prior resources and mode state. */
-    tp_destroy(s->pool);mesh_free(s->mesh);free(s->h);
+    tp_destroy(s->pool);raster_workspace_destroy(s->workspace);mesh_free(s->mesh);free(s->h);
     s->w=w;s->ht=h;s->t=0;
     s->speed=3.0f; s->rough=1.0f; s->alt=3.5f;
     s->h=malloc(sizeof(f32)*GRID*GRID);
     s->mesh=NULL;
-    s->pool=NULL; s->mode=TERRAIN_SERIAL;
+    s->pool=NULL; s->workspace=NULL; s->mode=TERRAIN_SERIAL;
     memset(&s->last_profile,0,sizeof(s->last_profile));s->last_batches=0;s->height_samples=0;s->built_valid=0;
     sc->description="Flight over an infinite fractal landscape (Enter: row bands; P: cache)";
     rebuild(s);
@@ -104,7 +105,8 @@ static void te_render(Scene*sc, Framebuffer*fb){
     s->last_batches=0;
     if(s->mode!=TERRAIN_SERIAL) {
         unsigned options=s->mode==TERRAIN_CACHED?RASTER_BAND_VERTEX_CACHE:0;
-        s->last_batches=raster_mesh_banded_profiled(fb,s->mesh,&ctx,s->pool,options,&s->last_profile);
+        if(!s->workspace)s->workspace=raster_workspace_create();
+        s->last_batches=raster_mesh_banded_workspace(fb,s->mesh,&ctx,s->pool,options,s->workspace,&s->last_profile);
     } else raster_mesh(fb,s->mesh,&ctx);
     (void)sky;
 }
@@ -164,7 +166,7 @@ void scene_terrain_status(const Scene*sc,char*out,size_t cap){
              (double)s->alt,(double)s->rough,(double)s->speed);
 }
 static CrtConfig te_crt(Scene*sc){(void)sc;return crt_config_preset("broadcast");}
-static void te_destroy(Scene*sc){ if(sc){ TerrainState*s=sc->state; if(s->mesh)mesh_free(s->mesh); tp_destroy(s->pool); free(s->h); free(s); free(sc);} }
+static void te_destroy(Scene*sc){ if(sc){ TerrainState*s=sc->state; if(s->mesh)mesh_free(s->mesh); tp_destroy(s->pool); raster_workspace_destroy(s->workspace); free(s->h); free(s); free(sc);} }
 
 Scene *scene_terrain_create(void){
     Scene*sc=calloc(1,sizeof(Scene));

@@ -85,6 +85,7 @@ typedef struct {
     u64 vertex_cache_hits;
     u32 vertex_cache_active;
     u32 parallel_prepare_batches;
+    u32 scratch_allocations; /* successful face/cache buffer allocations during this dispatch */
 } RasterBandProfile;
 enum { RASTER_BAND_INDEX=1u, RASTER_BAND_VERTEX_CACHE=2u,
        RASTER_BAND_PARALLEL_PREPARE=4u };
@@ -96,6 +97,15 @@ enum { RASTER_BAND_INDEX=1u, RASTER_BAND_VERTEX_CACHE=2u,
 u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
                                  struct ThreadPool *pool, unsigned options,
                                  RasterBandProfile *profile);
+/* Optional scratch lifetime owned by the caller. One exclusive dispatch at a
+ * time; caches are invalidated each call, no borrowed mesh or context is
+ * retained. NULL workspace preserves the one-call allocation path. */
+typedef struct RasterWorkspace RasterWorkspace;
+RasterWorkspace *raster_workspace_create(void);
+void raster_workspace_destroy(RasterWorkspace *workspace);
+u32 raster_mesh_banded_workspace(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
+                                  struct ThreadPool *pool, unsigned options,
+                                  RasterWorkspace *workspace, RasterBandProfile *profile);
 /* Draw a single triangle in homogeneous clip-space coordinates, near-clipped. */
 void  raster_triangle_clip(Framebuffer *fb, Vec4 a, Vec4 b, Vec4 c,
                            Color3 ca, Color3 cb, Color3 cc,
