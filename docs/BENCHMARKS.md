@@ -42,7 +42,7 @@ validated reference, not as a speed claim.
 
 ## Frame rendering throughput and threading context
 
-The CPU graphics engine and analog CRT emulator execute **strictly single-threaded on the CPU** (no GPU dispatch or shaders).
+The measurements in the table below use the original single-threaded rendering path (no GPU dispatch or shaders). The optional terrain row-worker mode is a separate native experiment; the serial path remains the default.
 
 ### Measured frame times across resolutions (Apple Silicon M-series)
 
@@ -109,3 +109,40 @@ Headless benchmarking and captures are used for deterministic regression and off
 self-warm in-loop, and use production flags for both NEON and C references.
 `fk_mandel4` correctness builds with strict FP; production timing may use
 `-ffast-math` (see `docs/NEON.md`).
+
+## Bounded row-index experiment (native geometry)
+
+The projected-face scheduler preserves the order of at most 1,024 source
+faces per batch. Every worker owns a disjoint row interval. The scan baseline
+visits all projected faces for each nonempty band and skips nonoverlapping
+bounds. The indexed scheduler constructs a compressed adjacency list from
+inclusive, conservatively rounded screen-space face bounds to the exact
+same row bands. A counting pass computes prefix offsets and a second pass
+writes 16-bit local face indices in source order, using cached 8-bit band endpoints to avoid repeating integer division. Both dispatch the same
+polygon fan/shading kernel. Equal-depth first-wins order is unchanged.
+
+For (F) projected faces, (B) nonempty bands and (R) face-to-band
+references, the baseline tests (FB) candidates; the index counts and
+writes (R) references and visits (R) candidates. Storage is explicitly
+bounded to 128 bands and 8,192 references (about 19 KiB of temporary stack
+storage including cursors and endpoints). At small frame heights, dense overlap, or a
+reference-limit overflow it falls back to the original scan. Wireframe
+and caller-defined texture callbacks remain serial.
+
+`make test-all` compares scan versus indexed and serial output exactly,
+including sparse separated primitives, dense overlap, a low-resolution
+frame, and the 480×360 heightfield with 18,050 source triangles. It reports
+candidate counts, not invented pixel or throughput gains, and compares
+median-of-three wall-clock timings in one process with reversed iteration
+order on alternating repetitions; framebuffer clears and pool creation
+are excluded equally. The result is workload- and machine-specific. The default row-worker entry
+point retains the scan scheduler: the indexed variant is explicitly selected
+through the profiled entry point until performance is repeatably better.
+
+In matched Apple Clang 21 native samples, the exact same 77,488 visible pixels
+and 18,050 triangles required 71,160 versus 9,579 candidate visits (2 workers)
+and 142,320 versus 10,764 (4 workers). These are 86.5% and 92.4% fewer candidate
+visits, not equal reductions in pixel work. The median timing results were
+mixed: an earlier run showed 4-worker scan/indexed 8.075/5.394 ms, while
+another measured 5.282/5.379 ms, and the cached-endpoint candidate measured
+4.992/5.866 ms. The index does not yet earn a general or default speedup claim.

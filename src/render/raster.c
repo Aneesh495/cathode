@@ -314,22 +314,83 @@ void raster_mesh(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx) {
 /* Bounded source-face batches retain original order per output row. Each
  * worker writes only its band's RGB/depth, so no lock or atomic pixel is
  * needed and equal-depth first-wins ordering is identical to serial. */
-enum { RASTER_FACE_BATCH=1024 };
+enum { RASTER_FACE_BATCH=1024, RASTER_BIN_LIMIT=128, RASTER_REF_LIMIT=8192 };
 typedef struct {
     VOut vertices[CLIP_CAPACITY];
     int n;
     i32 miny,maxy;
 } ProjectedFace;
 
+/* Compact CSR index of face IDs in original primitive order. Storage is
+ * bounded independently of framebuffer height and mesh size. */
+typedef struct {
+    u32 offsets[RASTER_BIN_LIMIT+1];
+    u16 refs[RASTER_REF_LIMIT];
+} BandIndex;
+
 typedef struct {
     Framebuffer *fb;
     const RasterCtx *ctx;
     const ProjectedFace *faces;
     u32 count;
+    const BandIndex *index;
+    i32 band_height;
 } BandJob;
+
+static int face_band_span(const ProjectedFace *face, i32 height, i32 band_height,
+                          i32 *first, i32 *last) {
+    i32 lo=face->miny<0?0:face->miny;
+    i32 hi=face->maxy>=height?height-1:face->maxy;
+    if(lo>hi) return 0;
+    *first=lo/band_height; *last=hi/band_height;
+    return 1;
+}
+
+static int build_band_index(BandIndex *index, const ProjectedFace *faces, u32 count,
+                            i32 height, i32 band_height, i32 band_count) {
+    if(band_count>RASTER_BIN_LIMIT || band_count<=1) return 0;
+    u32 cursors[RASTER_BIN_LIMIT]={0};
+    /* Cache the two band endpoints so the scatter pass does not repeat
+     * integer divisions for every clipped face. 128 is the empty sentinel. */
+    u8 first_band[RASTER_FACE_BATCH], last_band[RASTER_FACE_BATCH];
+    u32 total=0;
+    for(u32 f=0;f<count;++f) {
+        i32 first,last;
+        if(!face_band_span(&faces[f],height,band_height,&first,&last)) {
+            first_band[f]=RASTER_BIN_LIMIT;
+            continue;
+        }
+        first_band[f]=(u8)first; last_band[f]=(u8)last;
+        u32 span=(u32)(last-first+1);
+        if(span>RASTER_REF_LIMIT-total) return 0;
+        total+=span;
+        for(i32 b=first;b<=last;++b) ++cursors[b];
+    }
+    /* The high-overlap case does not benefit enough to repay indexing. */
+    if((u64)total*4 >= (u64)count*(u32)band_count*3) return 0;
+    index->offsets[0]=0;
+    for(i32 b=0;b<band_count;++b) {
+        index->offsets[b+1]=index->offsets[b]+cursors[b];
+        cursors[b]=index->offsets[b];
+    }
+    for(u32 f=0;f<count;++f) {
+        if(first_band[f]==RASTER_BIN_LIMIT) continue;
+        for(u32 b=first_band[f];b<=last_band[f];++b) index->refs[cursors[b]++]=(u16)f;
+    }
+    return 1;
+}
 
 static void draw_band(void *user, i32 y0, i32 y1) {
     const BandJob *job=user;
+    if(job->index) {
+        i32 b=y0/job->band_height;
+        u32 end=job->index->offsets[b+1];
+        for(u32 i=job->index->offsets[b];i<end;++i) {
+            const ProjectedFace *f=&job->faces[job->index->refs[i]];
+            draw_polygon(job->fb,f->vertices,f->n,job->ctx,0,y0,y1);
+        }
+        return;
+    }
     for(u32 i=0;i<job->count;++i) {
         const ProjectedFace *f=&job->faces[i];
         if(f->maxy<y0 || f->miny>=y1) continue;
@@ -337,8 +398,9 @@ static void draw_band(void *user, i32 y0, i32 y1) {
     }
 }
 
-u32 raster_mesh_banded(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
-                       ThreadPool *pool) {
+u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
+                                 ThreadPool *pool, int enable_index, RasterBandProfile *profile) {
+    if(profile) memset(profile,0,sizeof(*profile));
     if (!fb || !m || !ctx || !m->verts || !m->tris || !m->ntris ||
         fb->w<=0 || fb->h<=0) return 0;
     /* Wireframe lines cross row boundaries, and texture callbacks may
@@ -350,6 +412,9 @@ u32 raster_mesh_banded(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
     const u32 cap=m->ntris<RASTER_FACE_BATCH?m->ntris:RASTER_FACE_BATCH;
     ProjectedFace *faces=malloc((size_t)cap*sizeof(*faces));
     if(!faces) { raster_mesh(fb,m,ctx); return 0; }
+    const i32 band_height=tp_band_height(pool,fb->h);
+    const i32 band_count=fb->h/band_height+(fb->h%band_height!=0);
+    BandIndex index;
     Mat4 mvp=mat4_mul(ctx->proj,mat4_mul(ctx->view,ctx->model));
     u32 dispatched=0;
     for(u32 start=0;start<m->ntris;) {
@@ -374,9 +439,22 @@ u32 raster_mesh_banded(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
             ++count;
         }
         if(count) {
-            BandJob job={fb,ctx,faces,count};
-            /* Join before reusing the face buffer or accepting the next
-             * primitive batch. This also preserves global draw order. */
+            int indexed=enable_index && fb->h>=32 &&
+                build_band_index(&index,faces,count,fb->h,band_height,band_count);
+            BandJob job={fb,ctx,faces,count,indexed?&index:NULL,band_height};
+            if(profile) {
+                u64 scans=(u64)count*(u32)band_count;
+                profile->scan_candidate_visits+=scans;
+                if(indexed) {
+                    ++profile->indexed_batches;
+                    profile->candidate_visits+=index.offsets[band_count];
+                } else {
+                    ++profile->scan_batches;
+                    profile->candidate_visits+=scans;
+                }
+            }
+            /* Join before reusing either index or face buffer. This preserves
+             * equal-depth first-wins order across both bins and batches. */
             tp_run_bands(pool,fb->h,draw_band,&job);
             ++dispatched;
         }
@@ -384,6 +462,13 @@ u32 raster_mesh_banded(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
     }
     free(faces);
     return dispatched;
+}
+
+u32 raster_mesh_banded(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
+                       ThreadPool *pool) {
+    /* Keep the established scan schedule until a matched workload shows a
+     * repeatable wall-clock benefit, not merely fewer candidate visits. */
+    return raster_mesh_banded_profiled(fb,m,ctx,pool,0,NULL);
 }
 
 /* Draw a triangle given clip-space coords directly (used by tests). */
