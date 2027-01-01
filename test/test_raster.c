@@ -15,24 +15,12 @@ static int count_nonblack(Framebuffer*fb){ int n=0; for(int i=0;i<fb->w*fb->h;++
 static int depth_written(Framebuffer*fb){ int n=0; for(int i=0;i<fb->w*fb->h;++i) if(fb->depth[i]<1e29f) n++; return n; }
 
 
-/* The optional weak import lets the same native acceptance runner distinguish
- * an older serial-only build from a real banded implementation. */
-#if defined(__APPLE__)
-extern u32 raster_mesh_banded(Framebuffer *, const Mesh *, const RasterCtx *, ThreadPool *) __attribute__((weak_import));
-#else
-extern u32 raster_mesh_banded(Framebuffer *, const Mesh *, const RasterCtx *, ThreadPool *) __attribute__((weak));
-#endif
-
 static Color3 counted_tex(f32 u, f32 v, void *user) {
     int *count=user; ++*count;
     return col3(0.5f+0.0f*u,0.7f+0.0f*v,1.0f);
 }
 
 static void test_mesh_bands(const RasterCtx *camera) {
-    if (!raster_mesh_banded) {
-        ok("native banded mesh entry point available",0);
-        return;
-    }
     enum { NW=65, NH=49, N=1300 };
     Vertex verts[9]={0};
     Vec3 positions[3]={v3(-1,-1,0),v3(1,-1,0),v3(0,1,0)};
