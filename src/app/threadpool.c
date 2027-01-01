@@ -39,16 +39,16 @@ static void *worker_main(void *arg) {
         pthread_mutex_unlock(&tp->mtx);
 
         /* Consume bands. */
-        i32 band_h = (tp->height + tp->nbands - 1) / tp->nbands;
+        i32 band_h = tp->height / tp->nbands + (tp->height % tp->nbands != 0);
         for (;;) {
             pthread_mutex_lock(&tp->mtx);
             i32 b = tp->next_band++;
             pthread_mutex_unlock(&tp->mtx);
             if (b >= tp->nbands) break;
+            if (b > (tp->height - 1) / band_h) break;
             i32 y0 = b * band_h;
-            i32 y1 = y0 + band_h;
-            if (y1 > tp->height) y1 = tp->height;
-            if (y0 < y1) tp->fn(tp->user, y0, y1);
+            i32 y1 = band_h > tp->height - y0 ? tp->height : y0 + band_h;
+            tp->fn(tp->user, y0, y1);
         }
 
         pthread_mutex_lock(&tp->mtx);
@@ -100,13 +100,22 @@ void tp_destroy(ThreadPool *tp) {
 
 i32 tp_threads(const ThreadPool *tp) { return tp ? tp->n : 1; }
 
+static i32 requested_bands(const ThreadPool *tp, i32 height) {
+    if (!tp) return 1;
+    /* More bands than threads => finer granularity for work stealing. */
+    return tp->n > height / 4 ? height : tp->n * 4;
+}
+
+i32 tp_band_height(const ThreadPool *tp, i32 height) {
+    if (height <= 0) return 0;
+    const i32 n=requested_bands(tp,height);
+    return height / n + (height % n != 0);
+}
+
 void tp_run_bands(ThreadPool *tp, i32 height, BandFn fn, void *user) {
     if (height <= 0 || !fn) return;
     if (!tp) { fn(user, 0, height); return; }
-    /* More bands than threads => finer granularity for work stealing. */
-    i32 nbands = tp->n * 4;
-    if (nbands > height) nbands = height;
-    if (nbands < 1) nbands = 1;
+    i32 nbands = requested_bands(tp,height);
 
     pthread_mutex_lock(&tp->mtx);
     tp->fn = fn; tp->user = user; tp->height = height;

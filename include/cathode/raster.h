@@ -66,6 +66,19 @@ void  raster_mesh(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx);
 struct ThreadPool;
 u32   raster_mesh_banded(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
                           struct ThreadPool *pool);
+/* Optional diagnostic counters for the same native workload. These count
+ * candidate polygon visits, not covered pixels or elapsed time. */
+typedef struct {
+    u64 candidate_visits;
+    u64 scan_candidate_visits;
+    u32 indexed_batches;
+    u32 scan_batches;
+} RasterBandProfile;
+/* Enable the bounded index or measure the original scan scheduler, using
+ * identical projection, band geometry and pixel kernel. */
+u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
+                                 struct ThreadPool *pool, int enable_index,
+                                 RasterBandProfile *profile);
 /* Draw a single triangle in homogeneous clip-space coordinates, near-clipped. */
 void  raster_triangle_clip(Framebuffer *fb, Vec4 a, Vec4 b, Vec4 c,
                            Color3 ca, Color3 cb, Color3 cc,

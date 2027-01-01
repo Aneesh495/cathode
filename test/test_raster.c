@@ -76,6 +76,77 @@ static void test_mesh_bands(const RasterCtx *camera) {
     free(faces);fb_destroy(serial);fb_destroy(parallel);
 }
 
+
+static void test_band_index(void) {
+    enum { N=1300 };
+    Vertex verts[9]={0};
+    const Vec3 pos[9]={
+        {-.8f,.72f,0},{-.2f,.72f,0},{-.5f,.96f,0},
+        {.2f,-.86f,0},{.8f,-.86f,0},{.5f,-.55f,0},
+        {-1,-1,0},{1,-1,0},{0,1,0}
+    };
+    for(int k=0;k<9;++k) {
+        verts[k].pos=pos[k];verts[k].normal=v3(0,0,1);
+        verts[k].color=k<3?col3(1,0,0):col3(0,1,0);
+    }
+    Tri *faces=malloc((size_t)N*sizeof(*faces));
+    ok("band index fixture allocated",faces!=NULL);
+    if(!faces)return;
+    Mesh mesh={verts,9,faces,N};
+    RasterCtx ctx={0};
+    ctx.model=ctx.view=ctx.proj=mat4_identity();
+    ctx.ambient=col3(1,1,1);ctx.light_dir=v3(0,0,1);
+    ctx.cam_pos=v3(0,0,4);ctx.shininess=1;
+    const i32 workers[]={1,2,4};
+    for(int mode=0;mode<3;++mode) {
+        i32 w=mode==2?9:65,h=mode==2?7:97;
+        Framebuffer *serial=fb_create(w,h),*scan=fb_create(w,h),*indexed=fb_create(w,h);
+        ok("band index frames allocated",serial&&scan&&indexed);
+        if(!serial||!scan||!indexed) {fb_destroy(serial);fb_destroy(scan);fb_destroy(indexed);break;}
+        for(int k=0;k<N;++k) {
+            if(k%31==0)faces[k]=(Tri){0,1,99};
+            else if(mode==0)faces[k]=k%2?(Tri){0,1,2}:(Tri){3,4,5};
+            else faces[k]=(Tri){6,7,8};
+        }
+        fb_clear(serial,col3(0,0,0));fb_clear_depth(serial,1e30f);
+        raster_mesh(serial,&mesh,&ctx);
+        ok("band index fixture writes visible depth",depth_written(serial)>0);
+        size_t count=(size_t)w*h;
+        for(int k=0;k<3;++k) {
+            ThreadPool *pool=tp_create(workers[k]);
+            ok("band index worker pool allocated",pool&&tp_threads(pool)==workers[k]);
+            RasterBandProfile base, fast;
+            fb_clear(scan,col3(0,0,0));fb_clear_depth(scan,1e30f);
+            fb_clear(indexed,col3(0,0,0));fb_clear_depth(indexed,1e30f);
+            u32 sb=raster_mesh_banded_profiled(scan,&mesh,&ctx,pool,0,&base);
+            u32 ib=raster_mesh_banded_profiled(indexed,&mesh,&ctx,pool,1,&fast);
+            ok("indexed and scan schedulers exactly match serial",
+                !memcmp(serial->px,scan->px,count*3*sizeof(f32)) &&
+                !memcmp(serial->depth,scan->depth,count*sizeof(f32)) &&
+                !memcmp(serial->px,indexed->px,count*3*sizeof(f32)) &&
+                !memcmp(serial->depth,indexed->depth,count*sizeof(f32)));
+            ok("same source batches in both schedules",sb==ib);
+            if(k==0) {
+                ok("one worker remains serial",sb==0&&fast.indexed_batches==0&&fast.candidate_visits==0);
+            } else if(mode==0) {
+                printf("  sparse visits (%d workers): scan %llu, indexed %llu\n",workers[k],
+                       (unsigned long long)base.candidate_visits,(unsigned long long)fast.candidate_visits);
+                ok("sparse batches reduce candidate visits",
+                   fast.indexed_batches==ib && ib>=2 && fast.scan_batches==0 &&
+                   fast.scan_candidate_visits==base.candidate_visits &&
+                   fast.candidate_visits*4<base.candidate_visits*3);
+            } else {
+                ok("dense or low-resolution batches use bounded scan fallback",
+                   fast.indexed_batches==0 && fast.scan_batches==ib &&
+                   fast.candidate_visits==base.candidate_visits);
+            }
+            tp_destroy(pool);
+        }
+        fb_destroy(serial);fb_destroy(scan);fb_destroy(indexed);
+    }
+    free(faces);
+}
+
 int main(void){
     printf("== CATHODE rasterizer ==\n");
 
@@ -302,6 +373,7 @@ int main(void){
     fb_destroy(clip_a); fb_destroy(clip_b);
 
     test_mesh_bands(&ctx);
+    test_band_index();
     mesh_free(cube);mesh_free(sph);mesh_free(tor);mesh_free(ico);
     fb_destroy(fb);fb_destroy(f2);fb_destroy(f3);
 
