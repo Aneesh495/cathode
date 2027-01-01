@@ -47,8 +47,9 @@ static void ce_render(Scene *sc, Framebuffer *fb){
             /* domain warp with slow fbm so cells breathe and drift */
             f32 wx=u + 0.6f*fbm2(u*0.5f+t*0.05f, v*0.5f, 3, 2.0f, 0.5f) + t*0.15f;
             f32 wy=v + 0.6f*fbm2(u*0.5f, v*0.5f-t*0.04f, 3, 2.0f, 0.5f);
-            f32 f1=worley2(wx,wy);
-            f32 edge=worley2_f2f1(wx,wy);
+            const Worley2Sample cell=worley2_sample(wx,wy);
+            f32 f1=cell.f1;
+            f32 edge=cell.f2_minus_f1;
             f32 body=ct_clampf(f1,0.0f,1.0f);
             /* membrane: bright where F2-F1 is small (near a cell border) */
             f32 mem=ct_clampf(1.0f - edge*4.0f, 0.0f, 1.0f);

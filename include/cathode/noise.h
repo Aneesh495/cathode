@@ -41,6 +41,9 @@ f32 ridged2(f32 x, f32 y, int octaves, f32 lac, f32 gain);
  * Searches an inner 3x3 and, when necessary, the enclosing 5x5 ring.
  * For large finite coordinates, distances are evaluated in cell-local space.
  * Great for cracked/scaly textures, cell membranes, caustics. */
+typedef struct { f32 f1, f2_minus_f1; } Worley2Sample;
+/* Both distances from one shared feature traversal. */
+Worley2Sample worley2_sample(f32 x, f32 y);
 f32 worley2(f32 x, f32 y);
 f32 worley2_f2f1(f32 x, f32 y);
 
