@@ -223,7 +223,7 @@ test: tests
 	for t in $(TESTS); do \
 	  printf "%-14s " $$t; \
 	  if $(BIN)/$$t > $(BUILD)/$$t.log 2>&1; then echo "PASS"; pass=$$((pass+1)); \
-	  else echo "FAIL (see $(BUILD)/$t.log)"; tail -n 50 $(BUILD)/$t.log; fail=$((fail+1)); fi; \
+	  else echo "FAIL (see $(BUILD)/$$t.log)"; tail -n 50 $(BUILD)/$$t.log; fail=$$((fail+1)); fi; \
 	done; \
 	echo "=========================================================="; \
 	echo "passed=$$pass failed=$$fail"; \
