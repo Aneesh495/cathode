@@ -350,10 +350,17 @@ static int build_band_index(BandIndex *index, const ProjectedFace *faces, u32 co
                             i32 height, i32 band_height, i32 band_count) {
     if(band_count>RASTER_BIN_LIMIT || band_count<=1) return 0;
     u32 cursors[RASTER_BIN_LIMIT]={0};
+    /* Cache the two band endpoints so the scatter pass does not repeat
+     * integer divisions for every clipped face. 128 is the empty sentinel. */
+    u8 first_band[RASTER_FACE_BATCH], last_band[RASTER_FACE_BATCH];
     u32 total=0;
     for(u32 f=0;f<count;++f) {
         i32 first,last;
-        if(!face_band_span(&faces[f],height,band_height,&first,&last)) continue;
+        if(!face_band_span(&faces[f],height,band_height,&first,&last)) {
+            first_band[f]=RASTER_BIN_LIMIT;
+            continue;
+        }
+        first_band[f]=(u8)first; last_band[f]=(u8)last;
         u32 span=(u32)(last-first+1);
         if(span>RASTER_REF_LIMIT-total) return 0;
         total+=span;
@@ -367,9 +374,8 @@ static int build_band_index(BandIndex *index, const ProjectedFace *faces, u32 co
         cursors[b]=index->offsets[b];
     }
     for(u32 f=0;f<count;++f) {
-        i32 first,last;
-        if(!face_band_span(&faces[f],height,band_height,&first,&last)) continue;
-        for(i32 b=first;b<=last;++b) index->refs[cursors[b]++]=(u16)f;
+        if(first_band[f]==RASTER_BIN_LIMIT) continue;
+        for(u32 b=first_band[f];b<=last_band[f];++b) index->refs[cursors[b]++]=(u16)f;
     }
     return 1;
 }

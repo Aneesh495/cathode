@@ -118,14 +118,14 @@ visits all projected faces for each nonempty band and skips nonoverlapping
 bounds. The indexed scheduler constructs a compressed adjacency list from
 inclusive, conservatively rounded screen-space face bounds to the exact
 same row bands. A counting pass computes prefix offsets and a second pass
-writes 16-bit local face indices in source order. Both dispatch the same
+writes 16-bit local face indices in source order, using cached 8-bit band endpoints to avoid repeating integer division. Both dispatch the same
 polygon fan/shading kernel. Equal-depth first-wins order is unchanged.
 
 For (F) projected faces, (B) nonempty bands and (R) face-to-band
 references, the baseline tests (FB) candidates; the index counts and
 writes (R) references and visits (R) candidates. Storage is explicitly
-bounded to 128 bands and 8,192 references (about 17 KiB of temporary stack
-storage including cursors). At small frame heights, dense overlap, or a
+bounded to 128 bands and 8,192 references (about 19 KiB of temporary stack
+storage including cursors and endpoints). At small frame heights, dense overlap, or a
 reference-limit overflow it falls back to the original scan. Wireframe
 and caller-defined texture callbacks remain serial.
 
