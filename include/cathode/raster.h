@@ -85,6 +85,7 @@ typedef struct {
     u64 vertex_cache_hits;
     u32 vertex_cache_active;
     u32 parallel_prepare_batches;
+    u32 scratch_allocations; /* successful face/cache buffer allocations during this dispatch */
 } RasterBandProfile;
 enum { RASTER_BAND_INDEX=1u, RASTER_BAND_VERTEX_CACHE=2u,
        RASTER_BAND_PARALLEL_PREPARE=4u };

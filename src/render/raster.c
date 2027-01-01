@@ -484,6 +484,7 @@ u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx 
     const u32 cap=m->ntris<RASTER_FACE_BATCH?m->ntris:RASTER_FACE_BATCH;
     ProjectedFace *faces=malloc((size_t)cap*sizeof(*faces));
     if(!faces) { raster_mesh(fb,m,ctx); return 0; }
+    if(profile) ++profile->scratch_allocations;
     const i32 band_height=tp_band_height(pool,fb->h);
     const i32 band_count=fb->h/band_height+(fb->h%band_height!=0);
     BandIndex index;
@@ -491,6 +492,7 @@ u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx 
     if(options&RASTER_BAND_VERTEX_CACHE) {
         cache=malloc(sizeof(*cache));
         if(cache) {
+            if(profile) ++profile->scratch_allocations;
             memset(cache->keys,0,sizeof(cache->keys));
             if(profile)profile->vertex_cache_active=1;
         }
