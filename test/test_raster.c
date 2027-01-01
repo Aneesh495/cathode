@@ -62,12 +62,15 @@ static void test_mesh_bands(const RasterCtx *camera) {
             raster_mesh(serial,&m,&ctx);
             ctx.tex_user=&parallel_samples;
             fb_clear(parallel,col3(0,0,0));fb_clear_depth(parallel,1e30f);
-            u32 batches=raster_mesh_banded(parallel,&m,&ctx,pool);
+            RasterBandProfile profile;
+            u32 batches=raster_mesh_banded_profiled(parallel,&m,&ctx,pool,RASTER_BAND_VERTEX_CACHE,&profile);
             ok("banded mesh color/depth exactly matches serial",
                !memcmp(serial->px,parallel->px,count*3*sizeof(f32)) &&
                !memcmp(serial->depth,parallel->depth,count*sizeof(f32)));
             ok("banded mesh dispatch or ordered serial fallback as specified",
                mode==0 && workers[k]>1 ? batches>=2 && depth_written(serial)>0 : batches==0);
+            if(mode!=0 || workers[k]==1) ok("serial fallback leaves vertex cache inactive",
+                                               profile.vertex_cache_active==0 && profile.vertex_transforms==0);
             if(mode==2) ok("mutable texture callback preserves serial call count",
                            serial_samples>0 && serial_samples==parallel_samples);
         }
@@ -145,6 +148,77 @@ static void test_band_index(void) {
         fb_destroy(serial);fb_destroy(scan);fb_destroy(indexed);
     }
     free(faces);
+}
+
+
+static void test_vertex_cache(void) {
+    enum { N=1300, W=65, H=49, COLLIDE=1024 };
+    Tri *tri=malloc((size_t)N*sizeof(*tri));
+    Vertex *vertices=calloc((size_t)3*N,sizeof(*vertices));
+    Framebuffer *serial=fb_create(W,H), *scan=fb_create(W,H), *cached=fb_create(W,H);
+    ok("vertex cache fixtures allocated",tri && vertices && serial && scan && cached);
+    if(!tri||!vertices||!serial||!scan||!cached) {
+        free(tri);free(vertices);fb_destroy(serial);fb_destroy(scan);fb_destroy(cached);return;
+    }
+    RasterCtx ctx={0};
+    ctx.model=ctx.view=ctx.proj=mat4_identity();
+    ctx.ambient=col3(1,1,1);ctx.light_dir=v3(0,0,1);
+    ctx.cam_pos=v3(0,0,4);ctx.shininess=1;
+    const size_t pixels=(size_t)W*H;
+    const int workers[]={1,2,4};
+    for(int mode=0;mode<3;++mode) {
+        /* Three shared vertex sets: high reuse, deliberate slot collisions,
+         * and unique indices (same geometry but no reusable vertex identity). */
+        for(int i=0;i<N;++i) {
+            u32 base=mode==0?(u32)((i%2)*3):mode==1?(u32)((i%2)*COLLIDE):(u32)i*3;
+            const f32 shift=(i%2)?0.35f:-0.35f;
+            Vec3 pos[3]={v3(shift-.2f,-.2f,0),v3(shift+.2f,-.2f,0),v3(shift,.2f,0)};
+            for(int j=0;j<3;++j) {
+                vertices[base+j].pos=pos[j];
+                vertices[base+j].normal=v3(0,0,1);
+                vertices[base+j].color=i%2?col3(0,1,0):col3(1,0,0);
+            }
+            tri[i]=(Tri){base,base+1,base+2};
+        }
+        Mesh mesh={vertices,(u32)3*N,tri,N};
+        for(int frame=0;frame<2;++frame) {
+            /* A second call with a different matrix cannot reuse a previous
+             * invocation's transformed vertices. */
+            ctx.model=mat4_translate(v3(0,frame*.15f,0));
+            fb_clear(serial,col3(0,0,0));fb_clear_depth(serial,1e30f);
+            raster_mesh(serial,&mesh,&ctx);
+            ok("vertex cache control writes visible depth",depth_written(serial)>0);
+            for(int k=0;k<3;++k) {
+                ThreadPool *pool=tp_create(workers[k]);
+                ok("vertex cache pool allocated",pool&&tp_threads(pool)==workers[k]);
+                RasterBandProfile base,fast;
+                fb_clear(scan,col3(0,0,0));fb_clear_depth(scan,1e30f);
+                fb_clear(cached,col3(0,0,0));fb_clear_depth(cached,1e30f);
+                u32 a=raster_mesh_banded_profiled(scan,&mesh,&ctx,pool,0,&base);
+                u32 b=raster_mesh_banded_profiled(cached,&mesh,&ctx,pool,RASTER_BAND_VERTEX_CACHE,&fast);
+                ok("cached and original transforms exactly match serial",
+                   !memcmp(serial->px,scan->px,pixels*3*sizeof(f32)) &&
+                   !memcmp(serial->depth,scan->depth,pixels*sizeof(f32)) &&
+                   !memcmp(serial->px,cached->px,pixels*3*sizeof(f32)) &&
+                   !memcmp(serial->depth,cached->depth,pixels*sizeof(f32)));
+                ok("vertex caching preserves dispatch and scan visits",
+                    a==b && base.candidate_visits==fast.candidate_visits);
+                if(k==0) ok("one worker remains serial",a==0&&fast.vertex_cache_active==0);
+                else {
+                    u64 expected=(mode==0)?6:(u64)3*N;
+                    printf("  vertex mode %d frame %d workers %d: %llu transforms, %llu hits\n",
+                           mode,frame,workers[k],(unsigned long long)fast.vertex_transforms,
+                           (unsigned long long)fast.vertex_cache_hits);
+                    ok("exact cache miss/hit counts on reused, colliding and unique indices",
+                       fast.vertex_cache_active && base.vertex_transforms==(u64)3*N &&
+                       base.vertex_cache_hits==0 && fast.vertex_transforms==expected &&
+                       fast.vertex_cache_hits==(u64)3*N-expected);
+                }
+                tp_destroy(pool);
+            }
+        }
+    }
+    free(tri);free(vertices);fb_destroy(serial);fb_destroy(scan);fb_destroy(cached);
 }
 
 int main(void){
@@ -374,6 +448,7 @@ int main(void){
 
     test_mesh_bands(&ctx);
     test_band_index();
+    test_vertex_cache();
     mesh_free(cube);mesh_free(sph);mesh_free(tor);mesh_free(ico);
     fb_destroy(fb);fb_destroy(f2);fb_destroy(f3);
 

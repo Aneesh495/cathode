@@ -73,11 +73,16 @@ typedef struct {
     u64 scan_candidate_visits;
     u32 indexed_batches;
     u32 scan_batches;
+    u64 vertex_transforms;
+    u64 vertex_cache_hits;
+    u32 vertex_cache_active;
 } RasterBandProfile;
-/* Enable the bounded index or measure the original scan scheduler, using
- * identical projection, band geometry and pixel kernel. */
+enum { RASTER_BAND_INDEX=1u, RASTER_BAND_VERTEX_CACHE=2u };
+/* Opt into the bounded face index and/or vertex cache independently, or
+ * measure the original scan scheduler with options=0. Vertex counters are
+ * projected source-vertex work, not pixel work; serial fallback reports zero. */
 u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
-                                 struct ThreadPool *pool, int enable_index,
+                                 struct ThreadPool *pool, unsigned options,
                                  RasterBandProfile *profile);
 /* Draw a single triangle in homogeneous clip-space coordinates, near-clipped. */
 void  raster_triangle_clip(Framebuffer *fb, Vec4 a, Vec4 b, Vec4 c,
