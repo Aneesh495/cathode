@@ -84,3 +84,24 @@ test/                equivalence, NRMSE, golden, integration, benches
 - NEON equivalence: `docs/NEON.md`
 - Throughput, resolution scaling, DSP MS/s + NRMSE: `docs/BENCHMARKS.md`
 - Sanitizers across scenes: `docs/BUILD.md`
+
+### Homogeneous near-plane clipping
+
+The raster entrypoints clip before dividing by w. For a vertex q=(x,y,z,w),
+the OpenGL-style near half-space is z+w >= 0; a positive-w guard excludes
+the singular projective denominator. For an edge a to b crossing a plane,
+d(a) and d(b) have different signs, and the intersection parameter is
+`t = d(a) / (d(a) - d(b))`. Interpolate clip coordinates, world position,
+normal, color and UV with the same t; the later perspective-correct
+interpolation is unchanged. Clip the convex polygon in encounter order,
+then fan-triangulate it (or draw its boundary for mesh wireframe mode).
+Two half-spaces can grow a triangle to at most five vertices, so scratch
+storage is constant and contains no per-triangle heap allocation. Fully
+inside triangles use the original vertex values and projection sequence.
+
+The headless C regression compares a near-crossing triangle to a literal
+four-vertex clipped polygon, checks that no written depth is below -1, and
+rejects a triangle entirely behind the near plane. This change is scoped to
+the positive-w and near planes; general side/far-plane clipping, arbitrary
+non-finite geometry handling and parallel rasterization remain separate.
+No frame-rate claim follows from this correctness fix.
