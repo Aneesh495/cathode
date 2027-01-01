@@ -209,6 +209,8 @@ endef
 test_fractalkernel_CFLAGS := -fno-fast-math -ffp-contract=off
 # These tests compile raster.c directly rather than reuse its object.
 test_raster_CFLAGS := -fno-finite-math-only
+# Gradient lattice coordinates must never execute an out-of-range cast.
+test_noise_CFLAGS := -fsanitize=float-cast-overflow -fno-sanitize-recover=float-cast-overflow
 test_render_props_CFLAGS := -fno-finite-math-only
 $(foreach t,$(TESTS),$(eval $(call TEST_template,$(t))))
 
@@ -221,7 +223,7 @@ test: tests
 	for t in $(TESTS); do \
 	  printf "%-14s " $$t; \
 	  if $(BIN)/$$t > $(BUILD)/$$t.log 2>&1; then echo "PASS"; pass=$$((pass+1)); \
-	  else echo "FAIL (see $(BUILD)/$$t.log)"; fail=$$((fail+1)); fi; \
+	  else echo "FAIL (see $(BUILD)/$t.log)"; tail -n 50 $(BUILD)/$t.log; fail=$((fail+1)); fi; \
 	done; \
 	echo "=========================================================="; \
 	echo "passed=$$pass failed=$$fail"; \
