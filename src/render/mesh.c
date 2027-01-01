@@ -219,14 +219,15 @@ Mesh *mesh_icosphere(f32 radius, int subdiv) {
     return m;
 }
 
-Mesh *mesh_from_heightfield(const f32 *hgt, int nx, int ny, f32 scale, f32 zscale) {
-    /* The caller owns exactly nx*ny readable samples; changing dimensions
-     * would silently invent rows or columns past the declared span. */
-    if(!hgt||nx<2||ny<2)return NULL;
+static int heightfield_counts(int nx,int ny,u32 *verts,u32 *faces) {
+    if(nx<2||ny<2)return 0;
     const u64 nv=(u64)nx*ny,nt=(u64)(nx-1)*(ny-1)*2;
-    if(nv>UINT32_MAX||nt>UINT32_MAX||nv>SIZE_MAX/sizeof(f32))return NULL;
-    Mesh *m=mesh_alloc((u32)nv,(u32)nt);
-    if(!m)return NULL;
+    if(nv>UINT32_MAX||nt>UINT32_MAX||nv>SIZE_MAX/sizeof(f32))return 0;
+    *verts=(u32)nv;*faces=(u32)nt;
+    return 1;
+}
+
+static void fill_heightfield_vertices(Mesh *m,const f32 *hgt,int nx,int ny,f32 scale,f32 zscale) {
     for (int j=0;j<ny;++j)for(int i=0;i<nx;++i){
         f32 hh=hgt[(size_t)j*(size_t)nx+(size_t)i];
         f32 wx=((f32)i/(nx-1)-0.5f)*scale;
@@ -245,6 +246,40 @@ Mesh *mesh_from_heightfield(const f32 *hgt, int nx, int ny, f32 scale, f32 zscal
         else c=col3(0.95f,0.95f,1.0f);
         m->verts[idx].color=c;
     }
+}
+
+static int heightfield_topology_matches(const Mesh *m,int nx,int ny) {
+    u32 t=0;
+    for(int j=0;j<ny-1;++j)for(int i=0;i<nx-1;++i) {
+        const u32 a=(u32)j*nx+i,b=a+1,c=a+nx,d=c+1;
+        const Tri left=m->tris[t++],right=m->tris[t++];
+        if(left.a!=a||left.b!=c||left.c!=b||right.a!=b||right.b!=c||right.c!=d)
+            return 0;
+    }
+    return 1;
+}
+
+int mesh_update_heightfield(Mesh *m,const f32 *hgt,int nx,int ny,f32 scale,f32 zscale) {
+    u32 nv,nt;
+    if(!m||!m->verts||!m->tris||!hgt||!heightfield_counts(nx,ny,&nv,&nt)||
+       m->nverts!=nv||m->ntris!=nt||!heightfield_topology_matches(m,nx,ny))
+        return 0;
+    /* Input validation precedes all writes. Preserve the triangle buffer and
+     * source index order; use the same vertex and normal arithmetic as a
+     * fresh heightfield without a replacement allocation. */
+    fill_heightfield_vertices(m,hgt,nx,ny,scale,zscale);
+    mesh_compute_normals(m);
+    return 1;
+}
+
+Mesh *mesh_from_heightfield(const f32 *hgt, int nx, int ny, f32 scale, f32 zscale) {
+    /* The caller owns exactly nx*ny readable samples; changing dimensions
+     * would silently invent rows or columns past the declared span. */
+    u32 nv,nt;
+    if(!hgt||!heightfield_counts(nx,ny,&nv,&nt))return NULL;
+    Mesh *m=mesh_alloc(nv,nt);
+    if(!m)return NULL;
+    fill_heightfield_vertices(m,hgt,nx,ny,scale,zscale);
     u32 t=0;
     for (int j=0;j<ny-1;++j)for(int i=0;i<nx-1;++i){
         u32 a=(u32)j*nx+i,b=a+1,c=a+nx,d=c+1;

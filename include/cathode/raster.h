@@ -54,6 +54,11 @@ Mesh *mesh_icosphere(f32 radius, int subdiv);
 /* h points to nx*ny readable samples; dimensions <2, null input or
  * unrepresentable vertex/face counts return NULL without reading samples. */
 Mesh *mesh_from_heightfield(const f32 *h, int nx, int ny, f32 scale, f32 zscale);
+/* Update an existing canonical row-major heightfield in place. Source
+ * samples must not overlap mesh storage. The original buffers, dimensions
+ * and triangle indices are retained; 0 rejects malformed topology or input
+ * without changing the mesh, 1 means all vertices and normals updated. */
+int mesh_update_heightfield(Mesh *m,const f32 *h,int nx,int ny,f32 scale,f32 zscale);
 void  mesh_free(Mesh *m);
 /* Ignore out-of-range faces while accumulating normals over valid geometry. */
 void  mesh_compute_normals(Mesh *m);

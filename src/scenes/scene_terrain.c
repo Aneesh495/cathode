@@ -42,16 +42,21 @@ static void rebuild(TerrainState*s){
             f32 wz=(f32)j*0.18f + off;
             s->h[j*GRID+i]=sample_height(wx,wz,s->rough);
         }
+    if(s->mesh && mesh_update_heightfield(s->mesh,s->h,GRID,GRID,18.0f,2.2f))return;
     Mesh *next=mesh_from_heightfield(s->h, GRID, GRID, 18.0f, 2.2f);
     if(next){mesh_free(s->mesh);s->mesh=next;}
 }
 
 static void te_init(Scene*sc,i32 w,i32 h){
-    TerrainState*s=sc->state; s->w=w;s->ht=h;s->t=0;
+    TerrainState*s=sc->state;
+    /* Reinitializing a scene also drops prior resources and mode state. */
+    tp_destroy(s->pool);mesh_free(s->mesh);free(s->h);
+    s->w=w;s->ht=h;s->t=0;
     s->speed=3.0f; s->rough=1.0f; s->alt=3.5f;
     s->h=malloc(sizeof(f32)*GRID*GRID);
     s->mesh=NULL;
     s->pool=NULL; s->parallel=0;
+    sc->description="Flight over an infinite fractal landscape (Enter: row bands)";
     rebuild(s);
 }
 static void te_update(Scene*sc,f32 dt,f32 t){ (void)dt; TerrainState*s=sc->state; s->t=t; rebuild(s); }
@@ -99,8 +104,10 @@ static void te_destroy(Scene*sc){ if(sc){ TerrainState*s=sc->state; if(s->mesh)m
 
 Scene *scene_terrain_create(void){
     Scene*sc=calloc(1,sizeof(Scene));
+    if(!sc)return NULL;
     sc->name="terrain"; sc->description="Flight over an infinite fractal landscape (Enter: row bands)";
     sc->state=calloc(1,sizeof(TerrainState));
+    if(!sc->state){free(sc);return NULL;}
     sc->init=te_init;sc->update=te_update;sc->render=te_render;sc->on_key=te_key;
     sc->destroy=te_destroy;sc->preferred_crt=te_crt;
     return sc;
