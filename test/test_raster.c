@@ -279,6 +279,23 @@ static void test_vertex_cache(void) {
 int main(void){
     printf("== CATHODE rasterizer ==\n");
 
+    /* Guarded backing storage makes the previous silent dimension clamp
+     * observable without reading outside physical memory. Logical 1x2 and
+     * 2x1 arrays are not quadrilateral heightfields. */
+    const f32 heights[4]={0,1,90,91};
+    Mesh *bad_width=mesh_from_heightfield(heights,1,2,1,1);
+    Mesh *bad_height=mesh_from_heightfield(heights,2,1,1,1);
+    Mesh *bad_zero=mesh_from_heightfield(heights,0,2,1,1);
+    ok("heightfield rejects one-column logical span",bad_width==NULL);
+    ok("heightfield rejects one-row logical span",bad_height==NULL);
+    ok("heightfield rejects empty logical span",bad_zero==NULL);
+    mesh_free(bad_width);mesh_free(bad_height);mesh_free(bad_zero);
+    Mesh *quad=mesh_from_heightfield(heights,2,2,2,1);
+    ok("valid four-sample heightfield uses exact topology and values",
+       quad&&quad->nverts==4&&quad->ntris==2&&quad->verts[3].pos.y==91&&
+       quad->tris[0].a==0&&quad->tris[0].b==2&&quad->tris[0].c==1);
+    mesh_free(quad);
+
     /* generator sanity */
     Mesh *cube=mesh_cube(1.0f);
     Mesh *sph=mesh_sphere(1.0f,16,24);
