@@ -329,3 +329,25 @@ coordinate values against the known equivalent lattice cell in every
 dimension; nonfinite controls inspect the exact result bits. This
 defines the Perlin boundary, not arbitrary lacunarity or amplitude
 parameters, value noise, simplex or cellular noise.
+
+### Hash lattice and oblique simplex boundaries
+
+Value and cellular noise hash unsigned 32-bit lattice cells, so their
+integer lattice is periodic modulo 2^32. For a finite binary32 value
+with magnitude at least 2^31, its fractional part is zero. Its cell
+index is the 24-bit significand shifted by the unbiased exponent minus
+23, reduced modulo 2^32 (negated modulo 2^32 for negative values).
+The unsigned neighbor arithmetic wraps without signed overflow.
+Cellular distances in large coordinates are evaluated from cell-local
+fractional coordinates and neighbor offsets so adding a jitter to an
+absolute large coordinate cannot erase the jitter. Ordinary small
+coordinates retain their existing arithmetic and output.
+
+Simplex has an oblique lattice, so the coordinate-axis periodicity of
+the hash functions cannot be assumed. The implementation explicitly
+returns neutral zero for nonfinite inputs or coordinates with magnitude
+above 2^28; this keeps skewed signed cell coordinates and their sum
+representable. It is a bounded domain contract, not a claim of accurate
+high-coordinate simplex texture. Native sanitizer tests compare extreme
+hash lattice samples with independently computed values and check the
+nonfinite/unsupported cases.

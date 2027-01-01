@@ -20,12 +20,15 @@ f32   rng_range(Rng *r, f32 lo, f32 hi);
 f32   rng_normal(Rng *r);       /* standard normal via Box-Muller */
 
 /* Coherent noise (deterministic in coords, no state). */
+/* Value/cellular hashes wrap integer lattice cells modulo 2^32; nonfinite
+ * coordinates return neutral +0. */
 f32 noise2(f32 x, f32 y);              /* value noise, [-1,1] */
 /* Perlin uses a 256-cell periodic lattice. All finite binary32 inputs,
  * including those outside the signed lattice integer range, are defined.
  * A nonfinite coordinate returns neutral +0. */
 f32 perlin2(f32 x, f32 y);             /* gradient noise, [-1,1] */
 f32 perlin3(f32 x, f32 y, f32 z);
+/* Nonfinite or |coordinate| > 2^28 returns neutral +0 (oblique lattice). */
 f32 simplex2(f32 x, f32 y);
 f32 fbm2(f32 x, f32 y, int octaves, f32 lac, f32 gain);
 f32 fbm3(f32 x, f32 y, f32 z, int octaves, f32 lac, f32 gain);
@@ -35,6 +38,7 @@ f32 ridged2(f32 x, f32 y, int octaves, f32 lac, f32 gain);
  * integer lattice and returns distances to the nearest ones:
  *   worley2   -> F1 (distance to nearest feature point), ~[0,1.4]
  *   worley2_f2f1 -> F2 - F1 (ridge/edge value; ~0 mid-cell, peaks at borders)
+ * For large finite coordinates, distances are evaluated in cell-local space.
  * Great for cracked/scaly textures, cell membranes, caustics. */
 f32 worley2(f32 x, f32 y);
 f32 worley2_f2f1(f32 x, f32 y);

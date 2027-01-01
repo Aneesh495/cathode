@@ -173,7 +173,7 @@ static inline f32 grad3(int hash, f32 x, f32 y, f32 z) {
  * ========================================================================== */
 
 /* Integer hash of a 2D lattice point → deterministic value in [-1,1). */
-static inline f32 vlattice(int x, int y) {
+static inline f32 vlattice(u32 x, u32 y) {
     u32 h = (u32)x * 374761393u + (u32)y * 668265263u;  /* mix coords */
     h = (h ^ (h >> 13)) * 1274126177u;
     h =  h ^ (h >> 16);
@@ -181,9 +181,30 @@ static inline f32 vlattice(int x, int y) {
     return (f32)(h >> 8) * (1.0f / 8388608.0f) - 1.0f;   /* /2^23 - 1 */
 }
 
+/* Hash lattices have period 2^32 cells, not the 256-cell gradient
+ * table. Large binary32 coordinates are integers: recover their low
+ * 32 bits directly rather than convert out of range to signed int. */
+static inline int hash_coord(f32 x, u32 *cell, f32 *frac) {
+    u32 bits; memcpy(&bits,&x,sizeof(bits));
+    const u32 mag=bits&0x7fffffffu;
+    if(mag>=0x7f800000u)return 0;
+    if(mag<0x4f000000u) {
+        int integer=fastfloor(x);
+        *cell=(u32)integer; *frac=x-(f32)integer;
+        return 1;
+    }
+    const unsigned shift=(mag>>23)-127u-23u;
+    const u32 mantissa=(mag&0x007fffffu)|0x00800000u;
+    u32 low=shift>=32u?0u:mantissa<<shift;
+    *cell=(bits>>31)?0u-low:low;
+    *frac=0.0f;
+    return 1;
+}
+
 f32 noise2(f32 x, f32 y) {
-    int xi = fastfloor(x), yi = fastfloor(y);
-    f32 xf = x - (f32)xi, yf = y - (f32)yi;
+    u32 xi,yi;
+    f32 xf,yf;
+    if(!hash_coord(x,&xi,&xf)||!hash_coord(y,&yi,&yf))return 0.0f;
     f32 u = smoothstep(xf), v = smoothstep(yf);
 
     f32 v00 = vlattice(xi,     yi);
@@ -266,6 +287,11 @@ f32 perlin3(f32 x, f32 y, f32 z) {
  * ========================================================================== */
 
 f32 simplex2(f32 xin, f32 yin) {
+    /* The oblique lattice is not axis-periodic. Reject unsupported
+     * coordinates before skewing; |input| <= 2^28 keeps both lattice
+     * coordinates and their signed sum in range. */
+    u32 bx,by;memcpy(&bx,&xin,sizeof(bx));memcpy(&by,&yin,sizeof(by));
+    if((bx&0x7fffffffu)>0x4d800000u||(by&0x7fffffffu)>0x4d800000u)return 0.0f;
     /* Skew/unskew factors for the 2D simplex grid. */
     const f32 F2 = 0.36602540378443864676f;   /* 0.5*(sqrt(3)-1)  */
     const f32 G2 = 0.21132486540518711775f;   /* (3-sqrt(3))/6    */
@@ -371,25 +397,40 @@ f32 ridged2(f32 x, f32 y, int octaves, f32 lac, f32 gain) {
  * second-nearest (F2) feature points, and return F1 or F2-F1. A cheap integer
  * hash places the feature point deterministically inside its cell.
  * ========================================================================== */
-static inline u32 whash(int xi, int yi, u32 salt) {
+static inline u32 whash(u32 xi, u32 yi, u32 salt) {
     u32 h = (u32)xi * 0x8DA6B343u ^ (u32)yi * 0xD8163841u ^ salt * 0x2545F491u;
     h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
     return h;
 }
-static inline f32 whash01(int xi, int yi, u32 salt) {
+static inline f32 whash01(u32 xi, u32 yi, u32 salt) {
     return (f32)(whash(xi, yi, salt) >> 8) * (1.0f / 16777216.0f);
 }
 
 static void worley_dist(f32 x, f32 y, f32 *out_f1, f32 *out_f2) {
-    int xi = (int)floorf(x), yi = (int)floorf(y);
+    u32 ux,uy;f32 xf,yf;
+    if(!hash_coord(x,&ux,&xf)||!hash_coord(y,&uy,&yf)) {
+        *out_f1=0.0f;*out_f2=0.0f;return;
+    }
+    /* Preserve the established small-coordinate arithmetic. At large
+     * coordinates the feature offset rounds away in absolute coordinates;
+     * evaluate distances in cell-local space with wrapped unsigned keys. */
+    const int local=fabsf(x)>=65536.0f||fabsf(y)>=65536.0f;
+    int xi=local?0:fastfloor(x),yi=local?0:fastfloor(y);
     f32 f1 = 1e30f, f2 = 1e30f;
     for (int oy = -1; oy <= 1; ++oy)
         for (int ox = -1; ox <= 1; ++ox) {
             int cx = xi + ox, cy = yi + oy;
             /* feature point position within cell (cx,cy) */
-            f32 fx = (f32)cx + whash01(cx, cy, 0x1234u);
-            f32 fy = (f32)cy + whash01(cx, cy, 0x5678u);
-            f32 dx = fx - x, dy = fy - y;
+            f32 dx,dy;
+            if(local) {
+                const u32 hx=ux+(u32)ox,hy=uy+(u32)oy;
+                dx=((f32)ox-xf)+whash01(hx,hy,0x1234u);
+                dy=((f32)oy-yf)+whash01(hx,hy,0x5678u);
+            } else {
+                f32 fx=(f32)cx+whash01((u32)cx,(u32)cy,0x1234u);
+                f32 fy=(f32)cy+whash01((u32)cx,(u32)cy,0x5678u);
+                dx=fx-x;dy=fy-y;
+            }
             f32 d = sqrtf(dx*dx + dy*dy);
             if (d < f1) { f2 = f1; f1 = d; }
             else if (d < f2) { f2 = d; }
