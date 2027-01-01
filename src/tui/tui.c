@@ -61,6 +61,7 @@ struct Tui {
     int is_tty;
     struct termios saved;
     int raw_active;
+    int saved_input_flags;
     Cell *shadow;          /* last presented cells */
     i32   shadow_cols, shadow_rows;
     char *out;             /* output byte buffer */
@@ -235,6 +236,7 @@ Tui *tui_create(void){
     Tui *t=(Tui*)calloc(1,sizeof(Tui));
     t->is_tty = isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
     t->force=1;
+    t->saved_input_flags=-1;
     if (t->is_tty){
         tcgetattr(STDIN_FILENO,&t->saved);
         struct termios raw=t->saved;
@@ -245,7 +247,10 @@ Tui *tui_create(void){
         t->raw_active=1;
         /* non-blocking stdin */
         int fl=fcntl(STDIN_FILENO,F_GETFL,0);
-        fcntl(STDIN_FILENO,F_SETFL,fl|O_NONBLOCK);
+        if(fl>=0){
+            t->saved_input_flags=fl;
+            fcntl(STDIN_FILENO,F_SETFL,fl|O_NONBLOCK);
+        }
         /* alt screen + hide cursor + DISABLE AUTO-WRAP (?7l) + clear.
          * Auto-wrap off matters: we paint full-width rows, and with wrap on the
          * last column of the bottom row would scroll the whole screen up by one
@@ -262,6 +267,11 @@ void tui_destroy(Tui *t){
         const char *fin="\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l";   /* restore wrap too */
         write_all(STDOUT_FILENO, fin, strlen(fin));
         if (t->raw_active) tcsetattr(STDIN_FILENO,TCSANOW,&t->saved);
+        /* stdin and stdout can share an open file description (a PTY
+         * launcher commonly duplicates the slave onto both). Restore the
+         * original flags before the caller emits its final stdio message. */
+        if(t->saved_input_flags>=0)
+            fcntl(STDIN_FILENO,F_SETFL,t->saved_input_flags);
     }
     free(t->shadow); free(t->out); free(t);
 }
