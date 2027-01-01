@@ -135,4 +135,14 @@ frame, and the 480×360 heightfield with 18,050 source triangles. It reports
 candidate counts, not invented pixel or throughput gains, and compares
 median-of-three wall-clock timings in one process with reversed iteration
 order on alternating repetitions; framebuffer clears and pool creation
-are excluded equally. The result is workload- and machine-specific.
+are excluded equally. The result is workload- and machine-specific. The default row-worker entry
+point retains the scan scheduler: the indexed variant is explicitly selected
+through the profiled entry point until performance is repeatably better.
+
+In matched Apple Clang 21 native samples, the exact same 77,488 visible pixels
+and 18,050 triangles required 71,160 versus 9,579 candidate visits (2 workers)
+and 142,320 versus 10,764 (4 workers). These are 86.5% and 92.4% fewer candidate
+visits, not equal reductions in pixel work. The median timing results were
+mixed: an earlier run showed 4-worker scan/indexed 8.075/5.394 ms, while
+another measured 5.282/5.379 ms, and the cached-endpoint candidate measured
+4.992/5.866 ms. The index does not yet earn a general or default speedup claim.

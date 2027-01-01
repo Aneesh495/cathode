@@ -466,7 +466,9 @@ u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx 
 
 u32 raster_mesh_banded(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
                        ThreadPool *pool) {
-    return raster_mesh_banded_profiled(fb,m,ctx,pool,1,NULL);
+    /* Keep the established scan schedule until a matched workload shows a
+     * repeatable wall-clock benefit, not merely fewer candidate visits. */
+    return raster_mesh_banded_profiled(fb,m,ctx,pool,0,NULL);
 }
 
 /* Draw a triangle given clip-space coords directly (used by tests). */
