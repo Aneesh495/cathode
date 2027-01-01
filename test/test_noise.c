@@ -198,12 +198,17 @@ int main(void) {
      * The out-of-range conversion must not execute; UBSan is enabled
      * specifically for this native test binary. */
     {
-        static const f32 far[]={0x1p31f,-0x1p32f,0x1p80f,-0x1p80f,FLT_MAX,-FLT_MAX};
+        static const f32 far[]={0x1p31f,-0x1p31f,-0x1p32f,0x1p80f,-0x1p80f,FLT_MAX,-FLT_MAX,0x1p30f,-0x1p30f};
         int periodic=1;
         const f32 y=.37f,z=-.29f;
         for(size_t i=0;i<sizeof(far)/sizeof(far[0]);++i){
             f32 p2=perlin2(far[i],y),p3=perlin3(far[i],y,z);
             f32 q2=perlin2(y,far[i]),q3=perlin3(y,z,far[i]);
+            f32 results[]={p2,p3,q2,q3};
+            for(size_t k=0;k<sizeof(results)/sizeof(results[0]);++k){
+                u32 bits;memcpy(&bits,&results[k],sizeof(bits));
+                if((bits&0x7f800000u)==0x7f800000u)periodic=0;
+            }
             if(fabsf(p2-perlin2(0,y))>1e-6f||fabsf(p3-perlin3(0,y,z))>1e-6f||
                fabsf(q2-perlin2(y,0))>1e-6f||fabsf(q3-perlin3(y,z,0))>1e-6f)periodic=0;
         }

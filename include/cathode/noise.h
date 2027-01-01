@@ -21,6 +21,9 @@ f32   rng_normal(Rng *r);       /* standard normal via Box-Muller */
 
 /* Coherent noise (deterministic in coords, no state). */
 f32 noise2(f32 x, f32 y);              /* value noise, [-1,1] */
+/* Perlin uses a 256-cell periodic lattice. All finite binary32 inputs,
+ * including those outside the signed lattice integer range, are defined.
+ * A nonfinite coordinate returns neutral +0. */
 f32 perlin2(f32 x, f32 y);             /* gradient noise, [-1,1] */
 f32 perlin3(f32 x, f32 y, f32 z);
 f32 simplex2(f32 x, f32 y);

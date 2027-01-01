@@ -13,6 +13,8 @@
  * ========================================================================== */
 #include "cathode/noise.h"
 #include <math.h>
+#include <float.h>
+#include <string.h>
 
 /* ==========================================================================
  * xoshiro256** PRNG
@@ -124,6 +126,22 @@ static const f32 grad3_lut[12][3] = {
  * Small math helpers
  * ========================================================================== */
 
+/* The gradient table repeats every 256 lattice cells. Binary32 spacing
+ * at |x| >= 2^31 is at least 256, so every such finite coordinate is
+ * congruent to zero with no fractional part. Avoid the undefined signed
+ * conversion altogether. Inspect bits instead of isfinite: the hot noise
+ * kernel is built with fast-math, which assumes ordered float arithmetic. */
+_Static_assert(sizeof(f32)==sizeof(u32) && FLT_RADIX==2 &&
+               FLT_MANT_DIG==24 && FLT_MAX_EXP==128,"gradient lattice requires binary32");
+static inline int gradient_coord(f32 *x) {
+    u32 bits;
+    memcpy(&bits,x,sizeof(bits));
+    bits &= 0x7fffffffu;
+    if(bits>=0x7f800000u)return 0;
+    if(bits>=0x4f000000u)*x=0.0f;
+    return 1;
+}
+
 static inline int fastfloor(f32 x) {
     int xi = (int)x;
     return (x < (f32)xi) ? xi - 1 : xi;   /* floor toward -inf */
@@ -185,6 +203,7 @@ f32 noise2(f32 x, f32 y) {
  * ========================================================================== */
 
 f32 perlin2(f32 x, f32 y) {
+    if(!gradient_coord(&x)||!gradient_coord(&y))return 0.0f;
     int xi = fastfloor(x), yi = fastfloor(y);
     int X = xi & 255, Y = yi & 255;
     f32 xf = x - (f32)xi, yf = y - (f32)yi;
@@ -208,6 +227,7 @@ f32 perlin2(f32 x, f32 y) {
 }
 
 f32 perlin3(f32 x, f32 y, f32 z) {
+    if(!gradient_coord(&x)||!gradient_coord(&y)||!gradient_coord(&z))return 0.0f;
     int xi = fastfloor(x), yi = fastfloor(y), zi = fastfloor(z);
     int X = xi & 255, Y = yi & 255, Z = zi & 255;
     f32 xf = x - (f32)xi, yf = y - (f32)yi, zf = z - (f32)zi;

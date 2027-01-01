@@ -253,3 +253,19 @@ emulator I/O. The independent pseudo-terminal test drives the built
 interactive executable and observes these controls and HUD changes.
 No mode earns a machine-independent speedup claim; serial remains
 the default, with the other two explicitly selectable.
+
+## Gradient lattice coordinate bounds
+
+Perlin2/3 sample a 256-cell periodic permutation table. Binary32
+coordinates with magnitude at least 2^31 have a spacing of at least
+256, so all such finite coordinates have zero fractional part and are
+congruent to lattice coordinate zero. The input guard inspects the
+binary32 exponent and magnitude before the signed integer floor:
+nonfinite coordinates return +0 and large finite coordinates use the
+equivalent cell zero. Ordinary representable coordinates retain the
+original interpolation arithmetic. The standard native noise test
+enables the float-cast-overflow sanitizer and compares extreme finite
+coordinate values against the known equivalent lattice cell in every
+dimension; nonfinite controls inspect the exact result bits. This
+defines the Perlin boundary, not arbitrary lacunarity or amplitude
+parameters, value noise, simplex or cellular noise.
