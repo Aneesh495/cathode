@@ -52,6 +52,7 @@ def exercise(binary):
         wait_for(rb"scene:terrain[^\x1b\r\n]*rows:serial")
         key(b"\r", rb"scene:terrain[^\x1b\r\n]*rows:banded")
         key(b"P", rb"scene:terrain[^\x1b\r\n]*rows:cached")
+        key(b"P", rb"scene:terrain[^\x1b\r\n]*rows:table")
         key(b"P", rb"scene:terrain[^\x1b\r\n]*rows:banded")
         key(b"u", rb"scene:terrain[^\x1b\r\n]*alt:4\.0")
         key(b"d", rb"scene:terrain[^\x1b\r\n]*alt:3\.5")
@@ -71,7 +72,7 @@ def exercise(binary):
         final_flags = fcntl.fcntl(slave, fcntl.F_GETFL)
         if (final_flags ^ original_flags) & os.O_NONBLOCK:
             raise AssertionError(f"native app changed O_NONBLOCK: {original_flags:#x} -> {final_flags:#x}")
-        print("terrain terminal controls: serial, banded, cached, altitude, roughness, help, CRT, navigation, reset")
+        print("terrain terminal controls: serial, banded, cached, table, altitude, roughness, help, CRT, navigation, reset")
     finally:
         if child.poll() is None:
             child.terminate()

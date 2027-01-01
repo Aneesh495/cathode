@@ -85,13 +85,18 @@ typedef struct {
     u64 vertex_cache_hits;
     u32 vertex_cache_active;
     u32 parallel_prepare_batches;
-    u32 scratch_allocations; /* successful face/cache buffer allocations during this dispatch */
+    u32 scratch_allocations; /* successful scratch buffer allocations during this dispatch */
+    u32 vertex_table_active;
+    u64 vertex_table_refs; /* face vertex references served by the dense table */
 } RasterBandProfile;
 enum { RASTER_BAND_INDEX=1u, RASTER_BAND_VERTEX_CACHE=2u,
-       RASTER_BAND_PARALLEL_PREPARE=4u };
+       RASTER_BAND_PARALLEL_PREPARE=4u, RASTER_BAND_VERTEX_TABLE=8u };
+enum { RASTER_VERTEX_TABLE_LIMIT=16384 };
 /* Opt into the bounded face index, vertex cache or parallel face preparation.
- * A successfully allocated shared vertex cache takes precedence over parallel
- * preparation; the latter runs on batches of at least 128 source faces.
+ * The dense vertex table (up to RASTER_VERTEX_TABLE_LIMIT) is transformed
+ * in parallel then read immutably by face workers. If unavailable, the
+ * requested direct-map cache or uncached preparation is used instead.
+ * Parallel face preparation runs on batches of at least 128 source faces.
  * options=0 measures the original scan scheduler. Vertex counters are source
  * vertex work, not pixel work; serial fallback reports zero. */
 u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
