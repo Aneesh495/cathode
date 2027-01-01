@@ -356,6 +356,8 @@ struct RasterWorkspace {
     ProjectedFace *faces;
     u32 face_capacity;
     VertexCache *cache;
+    VOut *table;
+    u32 table_capacity;
 };
 
 RasterWorkspace *raster_workspace_create(void) {
@@ -364,6 +366,7 @@ RasterWorkspace *raster_workspace_create(void) {
 
 void raster_workspace_destroy(RasterWorkspace *workspace) {
     if(!workspace)return;
+    free(workspace->table);
     free(workspace->cache);
     free(workspace->faces);
     free(workspace);
@@ -373,11 +376,14 @@ void raster_workspace_destroy(RasterWorkspace *workspace) {
  * invalid index; zero denotes a valid face completely clipped away. */
 static u32 prepare_face(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
                         const Mat4 *mvp, Tri face, VertexCache *cache,
-                        ProjectedFace *out) {
+                        const VOut *table, ProjectedFace *out) {
     if(!mesh_triangle_indices_valid(m,face)) { out->n=-1; return 0; }
     VOut tri[3];
     u32 transformed=3;
-    if(cache) transformed=transform_face_cached(m,face,ctx,mvp,cache,tri);
+    if(table) {
+        tri[0]=table[face.a]; tri[1]=table[face.b]; tri[2]=table[face.c];
+        transformed=0;
+    } else if(cache) transformed=transform_face_cached(m,face,ctx,mvp,cache,tri);
     else transform_face(m,face,ctx,mvp,tri);
     const int n=project_polygon(fb,tri,out->vertices);
     out->n=n;
@@ -399,7 +405,23 @@ typedef struct {
     const Mat4 *mvp;
     u32 start;
     ProjectedFace *faces;
+    const VOut *table;
 } PrepareJob;
+
+typedef struct {
+    const Mesh *mesh;
+    const RasterCtx *ctx;
+    const Mat4 *mvp;
+    VOut *table;
+} TransformJob;
+
+/* Disjoint ranges own all outputs. The pool joins before any face reads
+ * the table, and it is not rewritten until the next exclusive dispatch. */
+static void transform_range(void *user, i32 first, i32 last) {
+    const TransformJob *job=user;
+    for(i32 j=first;j<last;++j)
+        transform_vertex(&job->mesh->verts[j],job->ctx,job->mvp,&job->table[j]);
+}
 
 /* Workers write disjoint source-index slots. The framebuffer is read only
  * for its dimensions; no rendering and no shared cache are involved. */
@@ -407,7 +429,7 @@ static void prepare_range(void *user, i32 first, i32 last) {
     const PrepareJob *job=user;
     for(i32 j=first;j<last;++j)
         prepare_face(job->fb,job->mesh,job->ctx,job->mvp,
-                     job->mesh->tris[job->start+(u32)j],NULL,&job->faces[j]);
+                     job->mesh->tris[job->start+(u32)j],NULL,job->table,&job->faces[j]);
 }
 
 /* Compact CSR index of face IDs in original primitive order. Storage is
@@ -515,7 +537,28 @@ u32 raster_mesh_banded_workspace(Framebuffer *fb, const Mesh *m, const RasterCtx
     const i32 band_count=fb->h/band_height+(fb->h%band_height!=0);
     BandIndex index;
     VertexCache *cache=NULL;
-    if(options&RASTER_BAND_VERTEX_CACHE) {
+    VOut *table=NULL;
+    Mat4 mvp=mat4_mul(ctx->proj,mat4_mul(ctx->view,ctx->model));
+    /* Dense preparation is strictly bounded even for sparse/malformed
+     * face lists. Transform each reported vertex at most once; skip the
+     * table when it would exceed the maximum possible face references. */
+    if((options&RASTER_BAND_VERTEX_TABLE) && m->nverts &&
+       m->nverts<=RASTER_VERTEX_TABLE_LIMIT && (u64)m->nverts<=(u64)m->ntris*3) {
+        if(workspace && workspace->table_capacity>=m->nverts) table=workspace->table;
+        else {
+            table=realloc(workspace?workspace->table:NULL,(size_t)m->nverts*sizeof(*table));
+            if(table) {
+                if(workspace){workspace->table=table;workspace->table_capacity=m->nverts;}
+                if(profile)++profile->scratch_allocations;
+            }
+        }
+        if(table) {
+            TransformJob transform={m,ctx,&mvp,table};
+            tp_run_bands(pool,(i32)m->nverts,transform_range,&transform);
+            if(profile){profile->vertex_table_active=1;profile->vertex_transforms=m->nverts;}
+        }
+    }
+    if(!table && (options&RASTER_BAND_VERTEX_CACHE)) {
         cache=workspace?workspace->cache:NULL;
         if(!cache) {
             cache=malloc(sizeof(*cache));
@@ -531,20 +574,22 @@ u32 raster_mesh_banded_workspace(Framebuffer *fb, const Mesh *m, const RasterCtx
             if(profile)profile->vertex_cache_active=1;
         }
     }
-    Mat4 mvp=mat4_mul(ctx->proj,mat4_mul(ctx->view,ctx->model));
     u32 dispatched=0;
     for(u32 start=0;start<m->ntris;) {
         const u32 remain=m->ntris-start;
         const u32 chunk=remain<cap?remain:cap;
         u32 count=0;
-        if((options&RASTER_BAND_PARALLEL_PREPARE) && !cache && chunk>=128) {
-            PrepareJob prep={fb,m,ctx,&mvp,start,faces};
+        if((options&(RASTER_BAND_PARALLEL_PREPARE|RASTER_BAND_VERTEX_TABLE)) && !cache && chunk>=128) {
+            PrepareJob prep={fb,m,ctx,&mvp,start,faces,table};
             tp_run_bands(pool,(i32)chunk,prepare_range,&prep);
             if(profile) ++profile->parallel_prepare_batches;
             /* Stable compaction after join; no worker completion order can
              * change depth ties or emission order, even across batches. */
             for(u32 j=0;j<chunk;++j) {
-                if(profile && faces[j].n>=0) profile->vertex_transforms+=3;
+                if(profile && faces[j].n>=0) {
+                    if(table)profile->vertex_table_refs+=3;
+                    else profile->vertex_transforms+=3;
+                }
                 if(faces[j].n<3) continue;
                 if(count!=j) memcpy(&faces[count],&faces[j],sizeof(faces[j]));
                 ++count;
@@ -552,10 +597,13 @@ u32 raster_mesh_banded_workspace(Framebuffer *fb, const Mesh *m, const RasterCtx
         } else {
             for(u32 j=0;j<chunk;++j) {
                 ProjectedFace *out=&faces[count];
-                u32 transformed=prepare_face(fb,m,ctx,&mvp,m->tris[start+j],cache,out);
+                u32 transformed=prepare_face(fb,m,ctx,&mvp,m->tris[start+j],cache,table,out);
                 if(profile && out->n>=0) {
-                    profile->vertex_transforms+=transformed;
-                    profile->vertex_cache_hits+=3-transformed;
+                    if(table)profile->vertex_table_refs+=3;
+                    else {
+                        profile->vertex_transforms+=transformed;
+                        profile->vertex_cache_hits+=3-transformed;
+                    }
                 }
                 if(out->n>=3) ++count;
             }
@@ -582,7 +630,7 @@ u32 raster_mesh_banded_workspace(Framebuffer *fb, const Mesh *m, const RasterCtx
         }
         start+=chunk;
     }
-    if(!workspace){ free(cache); free(faces); }
+    if(!workspace){ free(table); free(cache); free(faces); }
     return dispatched;
 }
 
