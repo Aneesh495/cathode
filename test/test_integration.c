@@ -101,6 +101,79 @@ static double mono_seconds(void) {
     if(clock_gettime(CLOCK_MONOTONIC,&ts))return 0;
     return (double)ts.tv_sec+1e-9*(double)ts.tv_nsec;
 }
+
+static int terrain_frame_equal(const Framebuffer *a,const Framebuffer *b){
+    const size_t pixels=(size_t)a->w*a->h;
+    return a->w==b->w&&a->h==b->h&&
+           !memcmp(a->px,b->px,pixels*3*sizeof(f32))&&
+           !memcmp(a->depth,b->depth,pixels*sizeof(f32));
+}
+
+/* Count real heightfield work at scene callbacks, including paused frames.
+ * The reference is a freshly initialized scene advanced directly to the
+ * desired time and controls, not the same cached framebuffer. */
+static void check_terrain_static_updates(void) {
+    enum { W=223,H=137,REPEATS=12 };
+    Scene *sc=scene_terrain_create(),*ref=scene_terrain_create();
+    Framebuffer *a=fb_create(W,H),*b=fb_create(W,H);
+    check("static terrain fixtures allocated",sc&&ref&&a&&b);
+    if(!sc||!ref||!a||!b){if(sc)sc->destroy(sc);if(ref)ref->destroy(ref);
+        if(a)fb_destroy(a);if(b)fb_destroy(b);return;}
+    sc->init(sc,W,H);ref->init(ref,W,H);
+    u64 initial=0,before=0,after=0;
+    check("terrain initialization generates one grid",
+          scene_terrain_height_samples(sc,&initial)&&initial==9216);
+    sc->update(sc,0,.25f);sc->render(sc,a);
+    ref->update(ref,0,.25f);ref->render(ref,b);
+    check("terrain initial moving frame agrees",terrain_frame_equal(a,b));
+    scene_terrain_height_samples(sc,&before);
+    const double start=mono_seconds();
+    for(int i=0;i<REPEATS;++i)sc->update(sc,0,.25f);
+    const double frozen_elapsed=mono_seconds()-start;
+    scene_terrain_height_samples(sc,&after);
+    sc->render(sc,a);
+    printf("  terrain frozen %d updates: %llu samples, %.4f ms\n",
+           REPEATS,(unsigned long long)(after-before),1000*frozen_elapsed);
+    check("paused terrain skips every redundant height sample",after==before);
+    check("paused terrain retains exact RGB and depth",terrain_frame_equal(a,b));
+
+    /* Camera-only input must not rebuild geometry, but must affect output. */
+    sc->on_key(sc,KEY_U);sc->update(sc,0,.25f);sc->render(sc,a);
+    check("camera altitude changes rendered pixels",!terrain_frame_equal(a,b));
+    scene_terrain_height_samples(sc,&after);
+    check("camera-only update does not resample heights",after==before);
+    ref->on_key(ref,KEY_U);ref->update(ref,0,.25f);ref->render(ref,b);
+    check("camera-only frame matches independent reference",terrain_frame_equal(a,b));
+
+    const int keys[]={KEY_PLUS,KEY_F};
+    for(int k=0;k<2;k++){
+        scene_terrain_height_samples(sc,&before);
+        sc->on_key(sc,keys[k]);sc->update(sc,0,.25f);sc->render(sc,a);
+        check("height-driving control invalidates cache and changes frame",!terrain_frame_equal(a,b));
+        scene_terrain_height_samples(sc,&after);
+        check("height-driving control samples exactly one grid",after-before==9216);
+        ref->on_key(ref,keys[k]);ref->update(ref,0,.25f);ref->render(ref,b);
+        check("control-changed frame matches reference",terrain_frame_equal(a,b));
+    }
+    scene_terrain_height_samples(sc,&before);
+    const double moving_start=mono_seconds();
+    for(int i=0;i<REPEATS;i++)sc->update(sc,0,.5f+(f32)i*.125f);
+    const double moving_elapsed=mono_seconds()-moving_start;
+    scene_terrain_height_samples(sc,&after);
+    sc->render(sc,a);
+    ref->update(ref,0,.5f+(REPEATS-1)*.125f);ref->render(ref,b);
+    printf("  terrain moving %d updates: %llu samples, %.4f ms\n",
+           REPEATS,(unsigned long long)(after-before),1000*moving_elapsed);
+    check("moving terrain resamples every distinct time",after-before==(u64)REPEATS*9216);
+    check("moving terrain matches direct final update",terrain_frame_equal(a,b));
+    sc->init(sc,W,H);ref->init(ref,W,H);
+    scene_terrain_height_samples(sc,&before);
+    sc->update(sc,0,0);sc->render(sc,a);ref->render(ref,b);
+    scene_terrain_height_samples(sc,&after);
+    check("terrain reinitialization resets mesh and cache accounting",before==9216&&after==before&&terrain_frame_equal(a,b));
+    sc->destroy(sc);ref->destroy(ref);fb_destroy(a);fb_destroy(b);
+}
+
 static double median3(double a,double b,double c) {
     if(a>b){double x=a;a=b;b=x;}
     if(b>c){double x=b;b=c;c=x;}
@@ -358,6 +431,7 @@ int main(void) {
     printf("== CATHODE end-to-end integration test ==\n");
     scenes_register_all();
     check_terrain_row_bands();
+    check_terrain_static_updates();
     measure_terrain_frames();
     measure_heightfield_reuse();
     measure_banded_raster();

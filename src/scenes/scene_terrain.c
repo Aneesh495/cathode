@@ -26,6 +26,9 @@ typedef struct {
     enum { TERRAIN_SERIAL, TERRAIN_SCAN, TERRAIN_CACHED } mode;
     RasterBandProfile last_profile;
     u32 last_batches;
+    u64 height_samples;
+    f32 built_t,built_speed,built_rough;
+    int built_valid;
 } TerrainState;
 
 static f32 sample_height(f32 x, f32 z, f32 rough){
@@ -37,6 +40,12 @@ static f32 sample_height(f32 x, f32 z, f32 rough){
 
 static void rebuild(TerrainState*s){
     if(!s->h)return;
+    /* A successful mesh publishes its exact height-driving inputs. Camera
+     * altitude and raster mode do not change the generated geometry. */
+    if(s->mesh && s->built_valid &&
+       !memcmp(&s->t,&s->built_t,sizeof(f32)) &&
+       !memcmp(&s->speed,&s->built_speed,sizeof(f32)) &&
+       !memcmp(&s->rough,&s->built_rough,sizeof(f32)))return;
     /* domain offset scrolls forward with time to fake infinite flight */
     f32 off = s->t * s->speed;
     for (int j=0;j<GRID;++j)
@@ -45,9 +54,14 @@ static void rebuild(TerrainState*s){
             f32 wz=(f32)j*0.18f + off;
             s->h[j*GRID+i]=sample_height(wx,wz,s->rough);
         }
-    if(s->mesh && mesh_update_heightfield(s->mesh,s->h,GRID,GRID,18.0f,2.2f))return;
-    Mesh *next=mesh_from_heightfield(s->h, GRID, GRID, 18.0f, 2.2f);
-    if(next){mesh_free(s->mesh);s->mesh=next;}
+    s->height_samples += (u64)GRID*GRID;
+    if(!(s->mesh && mesh_update_heightfield(s->mesh,s->h,GRID,GRID,18.0f,2.2f))){
+        Mesh *next=mesh_from_heightfield(s->h, GRID, GRID, 18.0f, 2.2f);
+        if(!next)return; /* Keep the previous matching mesh/key, if any. */
+        mesh_free(s->mesh);s->mesh=next;
+    }
+    s->built_t=s->t;s->built_speed=s->speed;s->built_rough=s->rough;
+    s->built_valid=1;
 }
 
 static void te_init(Scene*sc,i32 w,i32 h){
@@ -59,7 +73,7 @@ static void te_init(Scene*sc,i32 w,i32 h){
     s->h=malloc(sizeof(f32)*GRID*GRID);
     s->mesh=NULL;
     s->pool=NULL; s->mode=TERRAIN_SERIAL;
-    memset(&s->last_profile,0,sizeof(s->last_profile));s->last_batches=0;
+    memset(&s->last_profile,0,sizeof(s->last_profile));s->last_batches=0;s->height_samples=0;s->built_valid=0;
     sc->description="Flight over an infinite fractal landscape (Enter: row bands; P: cache)";
     rebuild(s);
 }
@@ -125,6 +139,13 @@ int scene_terrain_raster_stats(const Scene*sc,RasterBandProfile*profile,u32*batc
     const TerrainState*s=sc->state;
     if(profile)*profile=s->last_profile;
     if(batches)*batches=s->last_batches;
+    return 1;
+}
+
+int scene_terrain_height_samples(const Scene*sc,u64*samples){
+    if(!sc||!sc->name||strcmp(sc->name,"terrain")||!sc->state||!samples)return 0;
+    const TerrainState*s=sc->state;
+    *samples=s->height_samples;
     return 1;
 }
 
