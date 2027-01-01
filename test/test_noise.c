@@ -10,6 +10,8 @@
 #include "cathode/noise.h"
 #include <stdio.h>
 #include <math.h>
+#include <float.h>
+#include <string.h>
 
 static int failures = 0;
 static int checks   = 0;
@@ -190,6 +192,41 @@ int main(void) {
         CHECK(rge, "ridged2 within [0,1]", "ridged out of range");
     }
 
+
+    /* Large finite binary32 coordinates are whole multiples of 256. The
+     * periodic gradient lattice still has a well-defined wrapped cell.
+     * The out-of-range conversion must not execute; UBSan is enabled
+     * specifically for this native test binary. */
+    {
+        static const f32 far[]={0x1p31f,-0x1p31f,-0x1p32f,0x1p80f,-0x1p80f,FLT_MAX,-FLT_MAX,0x1p30f,-0x1p30f};
+        int periodic=1;
+        const f32 y=.37f,z=-.29f;
+        for(size_t i=0;i<sizeof(far)/sizeof(far[0]);++i){
+            f32 p2=perlin2(far[i],y),p3=perlin3(far[i],y,z);
+            f32 q2=perlin2(y,far[i]),q3=perlin3(y,z,far[i]);
+            f32 results[]={p2,p3,q2,q3};
+            for(size_t k=0;k<sizeof(results)/sizeof(results[0]);++k){
+                u32 bits;memcpy(&bits,&results[k],sizeof(bits));
+                if((bits&0x7f800000u)==0x7f800000u)periodic=0;
+            }
+            if(fabsf(p2-perlin2(0,y))>1e-6f||fabsf(p3-perlin3(0,y,z))>1e-6f||
+               fabsf(q2-perlin2(y,0))>1e-6f||fabsf(q3-perlin3(y,z,0))>1e-6f)periodic=0;
+        }
+        CHECK(periodic,"large finite gradient coordinates retain periodic lattice","wrapped value differs");
+        static const u32 invalid_bits[]={0x7f800000u,0xff800000u,0x7fc00001u};
+        int neutral=1;
+        for(size_t i=0;i<sizeof(invalid_bits)/sizeof(invalid_bits[0]);++i){
+            f32 bad;
+            memcpy(&bad,&invalid_bits[i],sizeof(bad));
+            f32 values[]={perlin2(bad,y),perlin2(y,bad),
+                          perlin3(bad,y,z),perlin3(y,bad,z),perlin3(y,z,bad)};
+            for(size_t j=0;j<sizeof(values)/sizeof(values[0]);++j){
+                u32 bits;memcpy(&bits,&values[j],sizeof(bits));
+                if(bits!=0u)neutral=0;
+            }
+        }
+        CHECK(neutral,"nonfinite gradient coordinates return neutral zero","nonfinite result was not zero");
+    }
     printf("\n%d checks, %d failures\n", checks, failures);
     if (failures == 0) printf("ALL PASS \xE2\x9C\x93\n");
     return failures ? 1 : 0;
