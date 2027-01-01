@@ -282,16 +282,47 @@ static void project_and_draw(Framebuffer *fb, const VOut tri[3], const RasterCtx
     if(n>=3) draw_polygon(fb,poly,n,ctx,wireframe,0,fb->h);
 }
 
+static inline void transform_vertex(const Vertex *v, const RasterCtx *ctx,
+                                    const Mat4 *mvp, VOut *out) {
+    out->clip=mat4_point4(mvp,v->pos);
+    out->world_pos=mat4_point(&ctx->model,v->pos);
+    out->world_norm=v3_norm(mat4_dir(&ctx->model,v->normal));
+    out->color=v->color;
+    out->uv=v->uv;
+}
+
 static void transform_face(const Mesh *m, Tri face, const RasterCtx *ctx,
                            const Mat4 *mvp, VOut out[3]) {
-    const Vertex *vv[3]={&m->verts[face.a],&m->verts[face.b],&m->verts[face.c]};
-    for (int k=0;k<3;++k) {
-        out[k].clip=mat4_point4(mvp,vv[k]->pos);
-        out[k].world_pos=mat4_point(&ctx->model,vv[k]->pos);
-        out[k].world_norm=v3_norm(mat4_dir(&ctx->model,vv[k]->normal));
-        out[k].color=vv[k]->color;
-        out[k].uv=vv[k]->uv;
+    const u32 ids[3]={face.a,face.b,face.c};
+    for(int k=0;k<3;++k) transform_vertex(&m->verts[ids[k]],ctx,mvp,&out[k]);
+}
+
+enum { VERTEX_CACHE_SLOTS=1024 };
+/* Per invocation, exact vertex identity (id+1; zero is empty). The mesh and
+ * matrices are immutable for the banded call. A direct-map collision
+ * overwrites the entry rather than reusing another vertex's attributes. */
+typedef struct {
+    u32 keys[VERTEX_CACHE_SLOTS];
+    VOut values[VERTEX_CACHE_SLOTS];
+} VertexCache;
+
+static u32 transform_face_cached(const Mesh *m, Tri face, const RasterCtx *ctx,
+                                 const Mat4 *mvp, VertexCache *cache, VOut out[3]) {
+    const u32 ids[3]={face.a,face.b,face.c};
+    u32 misses=0;
+    for(int k=0;k<3;++k) {
+        const u32 id=ids[k], slot=id&(VERTEX_CACHE_SLOTS-1);
+        /* The validated index is strictly less than nverts, so id+1
+         * cannot wrap: nverts itself is a u32. */
+        const u32 key=id+1;
+        if(cache->keys[slot]!=key) {
+            transform_vertex(&m->verts[id],ctx,mvp,&cache->values[slot]);
+            cache->keys[slot]=key;
+            ++misses;
+        }
+        out[k]=cache->values[slot];
     }
+    return misses;
 }
 
 void raster_mesh(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx) {
@@ -399,7 +430,7 @@ static void draw_band(void *user, i32 y0, i32 y1) {
 }
 
 u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx *ctx,
-                                 ThreadPool *pool, int enable_index, RasterBandProfile *profile) {
+                                 ThreadPool *pool, unsigned options, RasterBandProfile *profile) {
     if(profile) memset(profile,0,sizeof(*profile));
     if (!fb || !m || !ctx || !m->verts || !m->tris || !m->ntris ||
         fb->w<=0 || fb->h<=0) return 0;
@@ -415,6 +446,14 @@ u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx 
     const i32 band_height=tp_band_height(pool,fb->h);
     const i32 band_count=fb->h/band_height+(fb->h%band_height!=0);
     BandIndex index;
+    VertexCache *cache=NULL;
+    if(options&RASTER_BAND_VERTEX_CACHE) {
+        cache=malloc(sizeof(*cache));
+        if(cache) {
+            memset(cache->keys,0,sizeof(cache->keys));
+            if(profile)profile->vertex_cache_active=1;
+        }
+    }
     Mat4 mvp=mat4_mul(ctx->proj,mat4_mul(ctx->view,ctx->model));
     u32 dispatched=0;
     for(u32 start=0;start<m->ntris;) {
@@ -425,7 +464,13 @@ u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx 
             const Tri face=m->tris[start+j];
             if(!mesh_triangle_indices_valid(m,face)) continue;
             VOut tri[3];
-            transform_face(m,face,ctx,&mvp,tri);
+            u32 transformed=3;
+            if(cache) transformed=transform_face_cached(m,face,ctx,&mvp,cache,tri);
+            else transform_face(m,face,ctx,&mvp,tri);
+            if(profile) {
+                profile->vertex_transforms+=transformed;
+                profile->vertex_cache_hits+=3-transformed;
+            }
             ProjectedFace *out=&faces[count];
             const int n=project_polygon(fb,tri,out->vertices);
             if(n<3) continue;
@@ -439,7 +484,7 @@ u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx 
             ++count;
         }
         if(count) {
-            int indexed=enable_index && fb->h>=32 &&
+            int indexed=(options&RASTER_BAND_INDEX) && fb->h>=32 &&
                 build_band_index(&index,faces,count,fb->h,band_height,band_count);
             BandJob job={fb,ctx,faces,count,indexed?&index:NULL,band_height};
             if(profile) {
@@ -460,6 +505,7 @@ u32 raster_mesh_banded_profiled(Framebuffer *fb, const Mesh *m, const RasterCtx 
         }
         start+=chunk;
     }
+    free(cache);
     free(faces);
     return dispatched;
 }

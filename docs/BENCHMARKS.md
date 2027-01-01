@@ -146,3 +146,33 @@ visits, not equal reductions in pixel work. The median timing results were
 mixed: an earlier run showed 4-worker scan/indexed 8.075/5.394 ms, while
 another measured 5.282/5.379 ms, and the cached-endpoint candidate measured
 4.992/5.866 ms. The index does not yet earn a general or default speedup claim.
+
+## Invocation-local shared vertex transform cache
+
+An indexed mesh repeats vertex indices across adjacent triangles. The
+row-worker projection loop formerly transformed all three vertices
+independently for each source face, including shared positions and normals.
+The independent optional vertex-cache flag uses 1,024 direct-mapped
+entries; a slot is indexed by the low bits of the validated vertex ID,
+and a separate exact ID tag determines whether that entry is usable.
+A miss transforms the vertex with the same MVP/model and normal code;
+a hit copies the resulting clip coordinates and world attributes into the
+face-local polygon. Original local face order, clipping, shading and
+equal-depth behavior are unchanged. Mesh and context must be immutable
+during the call. Cache state never persists across invocations, and a
+collision replaces the entry rather than aliasing two vertices.
+
+The allocation is bounded to 1,024 tags and transformed vertices
+(approximately 64 KiB for the current binary32 packet), independent of
+mesh size; an allocation failure falls back to the uncached transform
+path. The serial, wireframe and caller texture-callback paths do not use
+this cache. Direct mapping is constant time but an adversarial index
+sequence can miss on every access; no unbounded retention is introduced.
+
+The native regression checks exact counts and full RGB/depth parity for
+reused indices, deliberate tag collisions, unique indices, a changed
+matrix in a fresh invocation, clipping, invalid faces and one/two/four
+workers. The same-process heightfield experiment separates this cache
+from the row index, verifies all outputs, and records actual transforms
+and hits as well as the matched wall-clock medians. Transform counts do
+not equal frame-rate gain. The serial default remains unchanged.
