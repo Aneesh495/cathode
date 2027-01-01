@@ -467,6 +467,10 @@ Key tui_poll(Tui *t){
         case ' ': return KEY_SPACE;
         case 'n': return KEY_NEXT;
         case 'p': return KEY_PREV;
+        case 'P': return KEY_P;
+        case 'u': case 'U': return KEY_U;
+        case 'd': case 'D': return KEY_D;
+        case 'f': case 'F': return KEY_F;
         case '+': case '=': return KEY_PLUS;
         case '-': case '_': return KEY_MINUS;
         case '\t': return KEY_TAB;
