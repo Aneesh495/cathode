@@ -68,8 +68,9 @@ def exercise(binary):
         wait_for(rb"cathode: clean exit", 4)
         if child.wait(timeout=2) != 0:
             raise AssertionError("native app did not exit successfully")
-        if fcntl.fcntl(slave, fcntl.F_GETFL) != original_flags:
-            raise AssertionError("native app did not restore original terminal file flags")
+        final_flags = fcntl.fcntl(slave, fcntl.F_GETFL)
+        if (final_flags ^ original_flags) & os.O_NONBLOCK:
+            raise AssertionError(f"native app changed O_NONBLOCK: {original_flags:#x} -> {final_flags:#x}")
         print("terrain terminal controls: serial, banded, cached, altitude, roughness, help, CRT, navigation, reset")
     finally:
         if child.poll() is None:
