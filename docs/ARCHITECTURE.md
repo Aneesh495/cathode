@@ -85,23 +85,36 @@ test/                equivalence, NRMSE, golden, integration, benches
 - Throughput, resolution scaling, DSP MS/s + NRMSE: `docs/BENCHMARKS.md`
 - Sanitizers across scenes: `docs/BUILD.md`
 
-### Homogeneous near-plane clipping
+### Homogeneous viewing-frustum clipping
 
-The raster entrypoints clip before dividing by w. For a vertex q=(x,y,z,w),
-the OpenGL-style near half-space is z+w >= 0; a positive-w guard excludes
-the singular projective denominator. For an edge a to b crossing a plane,
-d(a) and d(b) have different signs, and the intersection parameter is
-`t = d(a) / (d(a) - d(b))`. Interpolate clip coordinates, world position,
-normal, color and UV with the same t; the later perspective-correct
-interpolation is unchanged. Clip the convex polygon in encounter order,
-then fan-triangulate it (or draw its boundary for mesh wireframe mode).
-Two half-spaces can grow a triangle to at most five vertices, so scratch
-storage is constant and contains no per-triangle heap allocation. Fully
-inside triangles use the original vertex values and projection sequence.
+Before dividing by w, the raster entrypoints intersect each triangle with
+the positive-w guard and all six OpenGL-style viewing half-spaces:
+`w >= epsilon`, `-w <= x <= w`, `-w <= y <= w`, and `-w <= z <= w`.
+The guard excludes the singular projective denominator. Nonfinite input
+clip coordinates are rejected before any viewport integer conversion. The guard checks IEEE-754 binary32 exponent bits rather than relying on floating-point classification, which the fast-math build can optimize away.
 
-The headless C regression compares a near-crossing triangle to a literal
-four-vertex clipped polygon, checks that no written depth is below -1, and
-rejects a triangle entirely behind the near plane. This change is scoped to
-the positive-w and near planes; general side/far-plane clipping, arbitrary
-non-finite geometry handling and parallel rasterization remain separate.
-No frame-rate claim follows from this correctness fix.
+For an edge a to b crossing a plane with signed linear distance d, the
+intersection parameter is `t = d(a) / (d(a) - d(b))`. Interpolate clip
+coordinates, world position, normal, color and UV with the same t; snap
+the relevant coordinate to that plane to eliminate boundary roundoff.
+The later perspective-correct interpolation is unchanged. Clip the
+convex polygon in encounter order, then fan-triangulate it (or draw its
+boundary for mesh wireframe mode).
+
+Each convex half-space intersection inserts at most two intersections
+while removing at least one outside vertex, so a triangle grows by at
+most one vertex per plane. Seven planes require at most ten vertices;
+two fixed buffers suffice, with an explicit capacity guard for
+degenerate floating-point input. Fully inside triangles keep the
+original vertex values. NDC values are clamped only after clipping to
+contain floating-point roundoff at the bounds, not as a substitute for
+geometric clipping.
+
+The headless C regression compares near, far and side crossings to
+literal independently specified clipped polygons, including a far
+intersection with non-unit w. It checks both depth bounds, rejects
+fully outside geometry, tests extreme finite side coordinates and
+rejects nonfinite clip positions. This bounds projection coordinates
+before rasterization; it is not a guarantee about arbitrary nonfinite
+shading attributes or a parallel rendering implementation. No
+frame-rate claim follows from this correctness fix.

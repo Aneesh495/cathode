@@ -97,6 +97,91 @@ int main(void){
     ok("fully outside near plane writes no pixels", depth_written(near_a)==0);
     fb_destroy(near_a); fb_destroy(near_b);
 
+    /* Far plane uses the same homogeneous z <= w convention as the
+       projection. The independent quadrilateral is obtained at t=1/2. */
+    Framebuffer *clip_a=fb_create(W,H), *clip_b=fb_create(W,H);
+    fb_clear(clip_a,col3(0,0,0)); fb_clear_depth(clip_a,1e30f);
+    fb_clear(clip_b,col3(0,0,0)); fb_clear_depth(clip_b,1e30f);
+    Vec4 za=v4(-0.8f,-0.8f,0,1), zb=v4(0.8f,-0.8f,0,1), zc=v4(0,0.8f,2,1);
+    Vec4 zi=v4(-0.4f,0,1,1), zj=v4(0.4f,0,1,1);
+    raster_triangle_clip(clip_a,za,zb,zc,white,white,white,norm,norm,norm,&c2);
+    raster_triangle_clip(clip_b,zi,za,zb,white,white,white,norm,norm,norm,&c2);
+    raster_triangle_clip(clip_b,zi,zb,zj,white,white,white,norm,norm,norm,&c2);
+    same=1; valid_depth=1;
+    for(int k=0;k<W*H;++k) {
+        if(fabsf(clip_a->px[3*k]-clip_b->px[3*k])>1e-4f) same=0;
+        if(clip_a->depth[k]<1e29f && clip_a->depth[k]>1.000001f) valid_depth=0;
+    }
+    ok("far plane crossing matches literal clipped polygon",same && count_nonblack(clip_b)>50);
+    ok("far plane never writes out-of-range depth",valid_depth);
+    fb_clear(clip_a,col3(0,0,0)); fb_clear_depth(clip_a,1e30f);
+    raster_triangle_clip(clip_a,v4(-0.5f,-0.5f,2,1),v4(0.5f,-0.5f,2,1),
+                         v4(0,0.5f,2,1),white,white,white,norm,norm,norm,&c2);
+    ok("fully outside far plane writes no pixels",depth_written(clip_a)==0);
+
+    fb_clear(clip_a,col3(0,0,0)); fb_clear_depth(clip_a,1e30f);
+    fb_clear(clip_b,col3(0,0,0)); fb_clear_depth(clip_b,1e30f);
+    Vec4 sa=v4(-0.5f,-0.5f,0,1), sb=v4(2,-0.5f,0,1), sc=v4(-0.5f,0.5f,0,1);
+    Vec4 si=v4(1,-0.5f,0,1), sj=v4(1,-0.1f,0,1);
+    raster_triangle_clip(clip_a,sa,sb,sc,white,white,white,norm,norm,norm,&c2);
+    raster_triangle_clip(clip_b,sa,si,sj,white,white,white,norm,norm,norm,&c2);
+    raster_triangle_clip(clip_b,sa,sj,sc,white,white,white,norm,norm,norm,&c2);
+    same=1;
+    for(int k=0;k<W*H;++k)
+        if(fabsf(clip_a->px[3*k]-clip_b->px[3*k])>1e-4f) same=0;
+    ok("right plane crossing matches literal clipped polygon",same && count_nonblack(clip_b)>50);
+    /* A non-unit w changes the homogeneous far-plane intersection.
+       The literal endpoints have w=z=4/3, not an NDC-space midpoint. */
+    fb_clear(clip_a,col3(0,0,0)); fb_clear_depth(clip_a,1e30f);
+    fb_clear(clip_b,col3(0,0,0)); fb_clear_depth(clip_b,1e30f);
+    Vec4 pa=v4(-0.5f,-0.5f,0,1), pb=v4(0.5f,-0.5f,0,1), pc=v4(0,1,4,2);
+    Vec4 pi=v4(-1.0f/3,0,4.0f/3,4.0f/3), pj=v4(1.0f/3,0,4.0f/3,4.0f/3);
+    raster_triangle_clip(clip_a,pa,pb,pc,white,white,white,norm,norm,norm,&c2);
+    raster_triangle_clip(clip_b,pi,pa,pb,white,white,white,norm,norm,norm,&c2);
+    raster_triangle_clip(clip_b,pi,pb,pj,white,white,white,norm,norm,norm,&c2);
+    same=1;
+    for(int k=0;k<W*H;++k) {
+        if(fabsf(clip_a->px[3*k]-clip_b->px[3*k])>1e-4f) same=0;
+        if(clip_a->depth[k]<1e29f && fabsf(clip_a->depth[k]-clip_b->depth[k])>1e-5f) same=0;
+    }
+    ok("non-unit-w far crossing matches homogeneous intersections",same && count_nonblack(clip_b)>50);
+    int outside=1;
+    for(int plane=0;plane<4;++plane) {
+        fb_clear(clip_a,col3(0,0,0)); fb_clear_depth(clip_a,1e30f);
+        Vec4 a=v4(-0.5f,-0.5f,0,1), b=v4(0.5f,-0.5f,0,1), c=v4(0,0.5f,0,1);
+        float sign=(plane&1)?1.0f:-1.0f;
+        if(plane<2) a.x=b.x=c.x=sign*1e30f;
+        else a.y=b.y=c.y=sign*1e30f;
+        raster_triangle_clip(clip_a,a,b,c,white,white,white,norm,norm,norm,&c2);
+        if(depth_written(clip_a)!=0) outside=0;
+    }
+    ok("all four extreme side-plane outsiders rejected before integer conversion",outside);
+    /* Construct exact IEEE-754 encodings as bytes; nonfinite input must
+       remain observable even in the optimized raster build. */
+    const u32 nonfinite_bits[3]={0x7fc00000u,0x7f800000u,0xff800000u};
+    int rejected=1;
+    for(int q=0;q<3;++q) {
+        f32 bad;
+        memcpy(&bad,&nonfinite_bits[q],sizeof(bad));
+        for(int component=0;component<4;++component) {
+            fb_clear(clip_a,col3(0,0,0)); fb_clear_depth(clip_a,1e30f);
+            Vec4 v=pa;
+            if(component==0) v.x=bad;
+            else if(component==1) v.y=bad;
+            else if(component==2) v.z=bad;
+            else v.w=bad;
+            raster_triangle_clip(clip_a,v,pb,pc,white,white,white,norm,norm,norm,&c2);
+            int written=depth_written(clip_a);
+            if(written!=0) {
+                printf("nonfinite input 0x%08x component %d wrote %d pixels\n",
+                       nonfinite_bits[q],component,written);
+                rejected=0;
+            }
+        }
+    }
+    ok("nonfinite clip geometry rejected under fast-math",rejected);
+    fb_destroy(clip_a); fb_destroy(clip_b);
+
     mesh_free(cube);mesh_free(sph);mesh_free(tor);mesh_free(ico);
     fb_destroy(fb);fb_destroy(f2);fb_destroy(f3);
 
