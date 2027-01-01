@@ -153,8 +153,9 @@ golden-update: $(BIN)/test_golden
 $(BIN)/test_integration: test/test_integration.c $(ALL_LIB) $(RUST_LIB) | dirs
 	$(CC) $(CFLAGS) -c test/test_integration.c -o $(BUILD)/test_integration.o
 	$(CXX) $(BUILD)/test_integration.o $(ALL_LIB) $(RUST_LIB) -o $@ $(LDFLAGS)
-integration: $(BIN)/test_integration
+integration: $(BIN)/test_integration $(BIN)/cathode
 	$(BIN)/test_integration
+	python3 test/test_terrain_terminal.py $(BIN)/cathode
 
 # Full cross-language suite: C + Rust + C++ + golden regression + integration.
 test-all: test rust-test cpp-test golden integration
