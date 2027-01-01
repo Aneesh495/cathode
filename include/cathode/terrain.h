@@ -17,6 +17,9 @@ void scene_terrain_status(const Scene *scene, char *out, size_t capacity);
 int scene_terrain_raster_stats(const Scene *scene, RasterBandProfile *profile,
                                u32 *batches);
 
+/* Cumulative height samples since initialization, including failed mesh updates. */
+int scene_terrain_height_samples(const Scene *scene, u64 *samples);
+
 #ifdef __cplusplus
 }
 #endif

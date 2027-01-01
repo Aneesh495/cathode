@@ -231,6 +231,20 @@ includes complete scene update and render phases with alternating order,
 not merely a transform kernel. The measurements are workload-specific and
 not portable performance thresholds.
 
+### Frozen terrain update
+
+The scene records the exact time, speed and roughness associated with the
+last successful mesh update. When those three binary32 values are unchanged,
+the next update returns before sampling or rebuilding any geometry; altitude
+and raster controls are not mesh inputs. A failed replacement never publishes
+a new cache key, and scene reinitialization clears the key and sample counter.
+The native integration exercises 12 repeated time updates, camera-only input,
+two height-driving controls, 12 distinct moving times and reset, comparing
+full RGB and depth with independent scene instances. The frozen workload
+requires zero additional height samples instead of 110,592; moving frames
+still require 9,216 per update. Timing diagnostics exclude drawing and
+are not a claim about active-flight or full-frame speedup.
+
 ## Native terrain controls and measured raster modes
 
 The interactive terrain starts in the original serial renderer. Enter
