@@ -184,10 +184,10 @@ static double median3(double a,double b,double c) {
  * heights and control state. Only the persistent pool setup is excluded.
  * Timings are diagnostics; every displayed frame must be identical. */
 static void measure_terrain_frames(void) {
-    enum { W=480,H=360,MODES=3 };
-    const char *names[MODES]={"serial","scan","cached"};
-    Scene *sc[MODES]={scene_terrain_create(),scene_terrain_create(),scene_terrain_create()};
-    Framebuffer *fb[MODES]={fb_create(W,H),fb_create(W,H),fb_create(W,H)};
+    enum { W=480,H=360,MODES=4 };
+    const char *names[MODES]={"serial","scan","cached","table"};
+    Scene *sc[MODES]={scene_terrain_create(),scene_terrain_create(),scene_terrain_create(),scene_terrain_create()};
+    Framebuffer *fb[MODES]={fb_create(W,H),fb_create(W,H),fb_create(W,H),fb_create(W,H)};
     int allocated=1;
     for(int k=0;k<MODES;++k)if(!sc[k]||!fb[k])allocated=0;
     check("terrain timing scenes and frames allocated",allocated);
@@ -198,6 +198,7 @@ static void measure_terrain_frames(void) {
     for(int k=0;k<MODES;++k)sc[k]->init(sc[k],W,H);
     sc[1]->on_key(sc[1],KEY_ENTER);
     sc[2]->on_key(sc[2],KEY_P);
+    sc[3]->on_key(sc[3],KEY_P);sc[3]->on_key(sc[3],KEY_P);
     const size_t pixels=(size_t)W*H;
     double update[MODES][3]={{0}},render[MODES][3]={{0}},total[MODES][3]={{0}};
     int exact=1,visible=1,profiles_ok=1,scratch_ok=1;
@@ -208,7 +209,7 @@ static void measure_terrain_frames(void) {
             sc[k]->on_key(sc[k],KEY_PLUS);sc[k]->on_key(sc[k],KEY_F);sc[k]->on_key(sc[k],KEY_U);
         }
         if(rep==2)for(int k=0;k<MODES;++k)sc[k]->on_key(sc[k],KEY_D);
-        /* Three-way rotating order balances each mode's position. */
+        /* Rotate mode order across frames. */
         for(int slot=0;slot<MODES;++slot) {
             int k=(slot+rep+1)%MODES;
             double t0=mono_seconds();
@@ -222,9 +223,12 @@ static void measure_terrain_frames(void) {
             if(k==0) {
                 if(batches||last[k].vertex_transforms)profiles_ok=0;
             } else if(batches==0 || last[k].vertex_cache_active!=(k==2) ||
-                      last[k].vertex_transforms!=(k==2?9216u:54150u))profiles_ok=0;
+                      last[k].vertex_table_active!=(k==3) ||
+                      last[k].vertex_transforms!=(k>=2?9216u:54150u))profiles_ok=0;
             if(k==2 && last[k].vertex_cache_hits+last[k].vertex_transforms!=54150u)profiles_ok=0;
-            if(rep<0 && last[k].scratch_allocations!=(u32)k)scratch_ok=0;
+            if(k==3 && (last[k].vertex_table_refs!=54150u ||
+                        last[k].vertex_cache_hits || last[k].parallel_prepare_batches!=18u))profiles_ok=0;
+            if(rep<0 && last[k].scratch_allocations!=(u32)(k==3?2:k))scratch_ok=0;
             if(rep>=0)steady_allocations[k]+=last[k].scratch_allocations;
         }
         for(int k=1;k<MODES;++k) {
@@ -246,35 +250,41 @@ static void measure_terrain_frames(void) {
         for(size_t i=0;i<pixels;++i)if(fb[0]->depth[i]<1e29f)++written;
         if(written<100)visible=0;
     }
-    check("changing terrain serial, scan and cached frames are exact",exact&&visible);
-    check("actual terrain dispatch uses shared vertex cache, not scan fallback",profiles_ok);
-    printf("  terrain three warmed frame scratch allocations: serial %u, scan %u, cached %u\n",
-           steady_allocations[0],steady_allocations[1],steady_allocations[2]);
+    check("changing terrain serial, scan, cached and table frames are exact",exact&&visible);
+    check("actual terrain dispatch uses cache or dense vertex table, not scan fallback",profiles_ok);
+    printf("  terrain three warmed frame scratch allocations: serial %u, scan %u, cached %u, table %u\n",
+           steady_allocations[0],steady_allocations[1],steady_allocations[2],steady_allocations[3]);
     check("warmed terrain reuses all projected-face and vertex scratch buffers",
-          scratch_ok&&!steady_allocations[0]&&!steady_allocations[1]&&!steady_allocations[2]);
+          scratch_ok&&!steady_allocations[0]&&!steady_allocations[1]&&!steady_allocations[2]&&!steady_allocations[3]);
     printf("  terrain actual vertex work: scan %llu, cached %llu, reused %llu\n",
            (unsigned long long)last[1].vertex_transforms,
            (unsigned long long)last[2].vertex_transforms,
            (unsigned long long)last[2].vertex_cache_hits);
+    printf("  terrain dense vertex work: transformed %llu, face refs %llu, parallel batches %u\n",
+           (unsigned long long)last[3].vertex_transforms,(unsigned long long)last[3].vertex_table_refs,
+           last[3].parallel_prepare_batches);
     for(int k=0;k<MODES;++k)printf("  terrain frame %s median-of-3 ms: update %.4f, render %.4f, total %.4f\n",
         names[k],1000*median3(update[k][0],update[k][1],update[k][2]),
         1000*median3(render[k][0],render[k][1],render[k][2]),
         1000*median3(total[k][0],total[k][1],total[k][2]));
-    Framebuffer *tiny[MODES]={fb_create(9,7),fb_create(9,7),fb_create(9,7)};
-    check("terrain tiny frames allocated",tiny[0]&&tiny[1]&&tiny[2]);
-    if(tiny[0]&&tiny[1]&&tiny[2]) {
+    Framebuffer *tiny[MODES]={fb_create(9,7),fb_create(9,7),fb_create(9,7),fb_create(9,7)};
+    check("terrain tiny frames allocated",tiny[0]&&tiny[1]&&tiny[2]&&tiny[3]);
+    if(tiny[0]&&tiny[1]&&tiny[2]&&tiny[3]) {
         for(int k=0;k<MODES;++k)sc[k]->render(sc[k],tiny[k]);
         int tiny_exact=1;
         for(int k=1;k<MODES;++k)if(memcmp(tiny[0]->px,tiny[k]->px,9*7*3*sizeof(f32)) ||
             memcmp(tiny[0]->depth,tiny[k]->depth,9*7*sizeof(f32)))tiny_exact=0;
-        check("terrain tiny view exact across all three modes",tiny_exact);
+        check("terrain tiny view exact across all four modes",tiny_exact);
     }
     /* Explicit toggles retain the frozen frame; the HUD shows observed work. */
     sc[2]->on_key(sc[2],KEY_P);sc[2]->render(sc[2],fb[2]);
     char status[96];scene_terrain_status(sc[2],status,sizeof(status));
-    check("terrain P returns cached to scan",strstr(status,"rows:banded ")!=NULL &&
+    check("terrain P advances cached to table",strstr(status,"rows:table ")!=NULL &&
           !memcmp(fb[0]->px,fb[2]->px,pixels*3*sizeof(f32)) &&
           !memcmp(fb[0]->depth,fb[2]->depth,pixels*sizeof(f32)));
+    sc[2]->on_key(sc[2],KEY_P);sc[2]->render(sc[2],fb[2]);
+    scene_terrain_status(sc[2],status,sizeof(status));
+    check("terrain P returns table to scan",strstr(status,"rows:banded ")!=NULL);
     sc[2]->on_key(sc[2],KEY_ENTER);sc[2]->render(sc[2],fb[2]);
     scene_terrain_status(sc[2],status,sizeof(status));
     check("terrain Enter returns scan to serial",strstr(status,"rows:serial ")!=NULL);

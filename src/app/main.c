@@ -11,7 +11,7 @@
  *   n / p, arrows . next / previous scene
  *   tab ........... cycle CRT preset
  *   +/- ........... scene-specific (speed etc.), forwarded to scene
- *   terrain ....... Enter=serial/bands, P=scan/cache, u/d=altitude, f=roughness
+ *   terrain ....... Enter=serial/bands, P=scan/cache/table, u/d=altitude, f=roughness
  *   1..8 .......... jump to scene N
  *   h ............. toggle HUD
  *   r ............. reset current scene
@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
             printf("  Optionally start on a named scene.\n\n");
             printf("controls: space=pause  n/p or arrows=scene  1-9=jump  tab=CRT preset\n");
             printf("          +/-=scene param  h=HUD  ?=help overlay  r=reset  q=quit\n");
-            printf("terrain:  Enter=serial/bands  P=scan/cache  u/d=altitude  f=roughness\n\n");
+            printf("terrain:  Enter=serial/bands  P=scan/cache/table  u/d=altitude  f=roughness\n\n");
             printf("scenes (%d):\n ", nscenes);
             for (i32 s = 0; s < nscenes; ++s) {
                 printf(" %s", scene_name_at(s));
@@ -278,7 +278,7 @@ int main(int argc, char **argv) {
             lines[nl++] = "Controls:  space=pause   n/p or arrows=scene   tab=cycle CRT";
             lines[nl++] = "           1-9=jump   +/-=scene param   h=HUD   r=reset   q=quit";
             lines[nl++] = scene && scene->name && !strcmp(scene->name,"terrain")
-                ? "Terrain: Enter=serial/bands  P=scan/cache  u/d=altitude  f=roughness" : "";
+                ? "Terrain: Enter=serial/bands  P=scan/cache/table  u/d=altitude  f=roughness" : "";
             /* rows available for the list = terminal rows - borders/title/controls */
             i32 avail = rows - 8; if (avail < 4) avail = 4; if (avail > MAXL-4) avail = MAXL-4;
             i32 ncol = (nscenes + avail - 1) / avail; if (ncol < 1) ncol = 1;

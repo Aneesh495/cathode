@@ -88,9 +88,21 @@ static void test_mesh_bands(const RasterCtx *camera) {
                prepared==batches &&
                !memcmp(serial->px,parallel->px,count*3*sizeof(f32)) &&
                !memcmp(serial->depth,parallel->depth,count*sizeof(f32)));
+            fb_clear(parallel,col3(0,0,0));fb_clear_depth(parallel,1e30f);
+            parallel_samples=0;
+            ctx.tex_user=&parallel_samples;
+            RasterBandProfile dense;
+            u32 dense_batches=raster_mesh_banded_profiled(parallel,&m,&ctx,pool,opts|RASTER_BAND_VERTEX_TABLE,&dense);
+            ok("dense table preserves exact RGB/depth and observable callback order",
+               dense_batches==batches && !memcmp(serial->px,parallel->px,count*3*sizeof(f32)) &&
+               !memcmp(serial->depth,parallel->depth,count*sizeof(f32)) &&
+               (mode!=2 || serial_samples==parallel_samples));
             if(mode==0 && workers[k]>1) {
                 u64 valid=0;
                 for(int i=0;i<N;++i)valid+=mesh_triangle_indices_valid(&m,faces[i]);
+                ok("dense table transforms all twelve vertices once and reads valid face indices",
+                   dense.vertex_table_active && dense.vertex_transforms==12 && dense.vertex_table_refs==3*valid &&
+                   !dense.vertex_cache_active && !dense.vertex_cache_hits && dense.parallel_prepare_batches==2);
                 ok("parallel face work preserves valid, clipped and invalid slots",
                    prep.parallel_prepare_batches==2 && prep.vertex_transforms==3*valid &&
                    prep.vertex_cache_hits==0 && prep.vertex_cache_active==0);
@@ -102,6 +114,7 @@ static void test_mesh_bands(const RasterCtx *camera) {
                    !memcmp(serial->px,parallel->px,count*3*sizeof(f32)) &&
                    !memcmp(serial->depth,parallel->depth,count*sizeof(f32)));
             } else {
+                ok("dense table disabled for serial fallback",!dense.vertex_table_active && !dense.vertex_table_refs && !dense.vertex_transforms);
                 ok("serial preparation fallback preserves observable ordering",
                    prep.parallel_prepare_batches==0 && prep.vertex_transforms==0 &&
                    (mode!=2 || serial_samples==parallel_samples));
@@ -307,6 +320,44 @@ static void test_heightfield_reuse(void) {
     mesh_free(restored);mesh_free(fresh);mesh_free(m);
 }
 
+
+static void test_dense_table_bounds(const RasterCtx *camera) {
+    const u32 max=RASTER_VERTEX_TABLE_LIMIT, nf=(max+3)/3;
+    Vertex *v=calloc((size_t)max+1,sizeof(*v));
+    Tri *f=calloc(nf,sizeof(*f));
+    Framebuffer *a=fb_create(17,15),*b=fb_create(17,15);
+    ThreadPool *pool=tp_create(4);
+    RasterWorkspace *workspace=raster_workspace_create();
+    ok("dense table boundary fixture allocated",v&&f&&a&&b&&pool&&workspace);
+    if(!v||!f||!a||!b||!pool||!workspace)goto done;
+    for(u32 j=0;j<max+1;++j){
+        v[j].pos=v3(0,0,0);v[j].normal=v3(0,0,1);v[j].color=col3(1,0,0);
+    }
+    for(u32 j=0;j<nf;++j)f[j]=(Tri){0,1,2};
+    const unsigned options=RASTER_BAND_VERTEX_TABLE|RASTER_BAND_VERTEX_CACHE;
+    Mesh mesh={v,max,f,nf};
+    RasterBandProfile profile;
+    for(int k=0;k<4;++k){
+        mesh.nverts=k==2?max+1:max;
+        mesh.ntris=k==3?1:nf;
+        fb_clear(a,col3(0,0,0));fb_clear_depth(a,1e30f);
+        fb_clear(b,col3(0,0,0));fb_clear_depth(b,1e30f);
+        raster_mesh(a,&mesh,camera);
+        raster_mesh_banded_workspace(b,&mesh,camera,pool,options,workspace,&profile);
+        ok("dense table boundary and fallback retain exact output",
+           !memcmp(a->px,b->px,17*15*3*sizeof(f32))&&!memcmp(a->depth,b->depth,17*15*sizeof(f32)));
+        if(k<2)ok("dense table capacity limit and warm reuse accounted",
+            profile.vertex_table_active && profile.vertex_transforms==max &&
+            profile.vertex_table_refs==(u64)nf*3 && !profile.vertex_cache_active &&
+            profile.scratch_allocations==(k==0?2u:0u));
+        else ok("oversized or sparse table falls back to bounded direct-map cache",
+            !profile.vertex_table_active && !profile.vertex_table_refs && profile.vertex_cache_active &&
+            profile.vertex_transforms==3 && profile.vertex_cache_hits==(u64)mesh.ntris*3-3);
+    }
+done:
+    raster_workspace_destroy(workspace);tp_destroy(pool);
+    fb_destroy(a);fb_destroy(b);free(v);free(f);
+}
 
 static void test_reusable_workspace(const RasterCtx *camera){
     Mesh *small=mesh_cube(1.0f),*large=mesh_sphere(1.0f,16,24);
@@ -596,6 +647,7 @@ int main(void){
     ok("nonfinite clip geometry rejected under fast-math",rejected);
     fb_destroy(clip_a); fb_destroy(clip_b);
 
+    test_dense_table_bounds(&ctx);
     test_reusable_workspace(&ctx);
     test_heightfield_reuse();
     test_mesh_bands(&ctx);

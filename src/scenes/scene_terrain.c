@@ -24,7 +24,7 @@ typedef struct {
     f32 speed, rough, alt;
     ThreadPool *pool;
     RasterWorkspace *workspace;
-    enum { TERRAIN_SERIAL, TERRAIN_SCAN, TERRAIN_CACHED } mode;
+    enum { TERRAIN_SERIAL, TERRAIN_SCAN, TERRAIN_CACHED, TERRAIN_TABLE } mode;
     RasterBandProfile last_profile;
     u32 last_batches;
     u64 height_samples;
@@ -75,7 +75,7 @@ static void te_init(Scene*sc,i32 w,i32 h){
     s->mesh=NULL;
     s->pool=NULL; s->workspace=NULL; s->mode=TERRAIN_SERIAL;
     memset(&s->last_profile,0,sizeof(s->last_profile));s->last_batches=0;s->height_samples=0;s->built_valid=0;
-    sc->description="Flight over an infinite fractal landscape (Enter: row bands; P: cache)";
+    sc->description="Flight over an infinite fractal landscape (Enter: row bands; P: geometry modes)";
     rebuild(s);
 }
 static void te_update(Scene*sc,f32 dt,f32 t){ (void)dt; TerrainState*s=sc->state; s->t=t; rebuild(s); }
@@ -104,7 +104,8 @@ static void te_render(Scene*sc, Framebuffer*fb){
     memset(&s->last_profile,0,sizeof(s->last_profile));
     s->last_batches=0;
     if(s->mode!=TERRAIN_SERIAL) {
-        unsigned options=s->mode==TERRAIN_CACHED?RASTER_BAND_VERTEX_CACHE:0;
+        unsigned options=s->mode==TERRAIN_CACHED?RASTER_BAND_VERTEX_CACHE:
+            s->mode==TERRAIN_TABLE?RASTER_BAND_VERTEX_TABLE:0;
         if(!s->workspace)s->workspace=raster_workspace_create();
         s->last_batches=raster_mesh_banded_workspace(fb,s->mesh,&ctx,s->pool,options,s->workspace,&s->last_profile);
     } else raster_mesh(fb,s->mesh,&ctx);
@@ -120,14 +121,16 @@ static void te_key(Scene*sc,int key){
         else {
             if(!s->pool) s->pool=tp_create(4);
             if(s->pool && tp_threads(s->pool)>1) {
-                if(key==KEY_ENTER || s->mode==TERRAIN_CACHED) s->mode=TERRAIN_SCAN;
+                if(key==KEY_ENTER || s->mode==TERRAIN_TABLE) s->mode=TERRAIN_SCAN;
+                else if(s->mode==TERRAIN_CACHED) s->mode=TERRAIN_TABLE;
                 else s->mode=TERRAIN_CACHED;
             } else s->mode=TERRAIN_SERIAL;
         }
-        sc->description=s->mode==TERRAIN_CACHED?
+        sc->description=s->mode==TERRAIN_TABLE?
+            "Flight over an infinite fractal landscape (parallel vertex table selected)":s->mode==TERRAIN_CACHED?
             "Flight over an infinite fractal landscape (row bands active; vertex cache selected)":
             s->mode==TERRAIN_SCAN?"Flight over an infinite fractal landscape (row bands active; Enter: serial)":
-            "Flight over an infinite fractal landscape (Enter: row bands; P: cache)";
+            "Flight over an infinite fractal landscape (Enter: row bands; P: geometry modes)";
     } else if(key==KEY_PLUS)s->speed*=1.3f; else if(key==KEY_MINUS)s->speed/=1.3f;
     else if(key==KEY_U || key==KEY_UP)s->alt+=0.5f;
     else if(key==KEY_D || key==KEY_DOWN)s->alt-=0.5f;
@@ -159,8 +162,9 @@ void scene_terrain_status(const Scene*sc,char*out,size_t cap){
     const char *label="serial";
     if(s->mode!=TERRAIN_SERIAL) {
         if(!s->last_batches)label="no-batches";
+        else if(s->last_profile.vertex_table_active)label="table";
         else if(s->last_profile.vertex_cache_active)label="cached";
-        else label=s->mode==TERRAIN_CACHED?"banded-fallback":"banded";
+        else label=s->mode!=TERRAIN_SCAN?"banded-fallback":"banded";
     }
     snprintf(out,cap," rows:%s alt:%.1f rough:%.1f speed:%.1f",label,
              (double)s->alt,(double)s->rough,(double)s->speed);
@@ -171,7 +175,7 @@ static void te_destroy(Scene*sc){ if(sc){ TerrainState*s=sc->state; if(s->mesh)m
 Scene *scene_terrain_create(void){
     Scene*sc=calloc(1,sizeof(Scene));
     if(!sc)return NULL;
-    sc->name="terrain"; sc->description="Flight over an infinite fractal landscape (Enter: row bands; P: cache)";
+    sc->name="terrain"; sc->description="Flight over an infinite fractal landscape (Enter: row bands; P: geometry modes)";
     sc->state=calloc(1,sizeof(TerrainState));
     if(!sc->state){free(sc);return NULL;}
     sc->init=te_init;sc->update=te_update;sc->render=te_render;sc->on_key=te_key;
