@@ -33,6 +33,10 @@ jobs:
         run: |
           build/bin/capture --gif demoscene 30 assets/ci-preview.gif 320 240
           test -s assets/ci-preview.gif
+      - name: Print failed raster assertions
+        if: failure()
+        run: |
+          if test -f build/test_raster.log; then cat build/test_raster.log; fi
       - name: Upload test logs and rendered preview
         if: always()
         uses: actions/upload-artifact@v4
