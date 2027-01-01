@@ -379,3 +379,8 @@ F2-F1, as well as large wrapped inputs. The tolerance accommodates
 rounding of the established single-precision feature positions.
 F2-F1 vanishes where two nearest features are equidistant, not at the
 feature centers in general.
+
+The corrected `cells` scene is the sole changed golden in the native
+96x72, 24-frame scene suite. The candidate hash is 17959525937795448118
+(previous 12487226619458998391); the other 55 baseline hashes stay
+unchanged. The native CI captures the affected scene for inspection.
